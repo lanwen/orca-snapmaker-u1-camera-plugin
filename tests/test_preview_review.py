@@ -68,6 +68,30 @@ class TestPreviewDriver:
             client.wait_for("Boolean(document.querySelector('.chosen .index-tab'))")
             yield client
 
+    @pytest.mark.parametrize('width', [754, 390], ids=['short', 'narrow'])
+    def test_playback_keeps_standby_card_below_play_and_at_footer_edge(self, client, width):
+        client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 448,
+                                                           "deviceScaleFactor": 1, "mobile": False})
+        client.evaluate("window.previewDriver.selectState('standby')")
+        client.wait_for("document.querySelector('#stats').dataset.state === 'standby'")
+        client.evaluate("document.querySelector('#stop').click()")
+        client.wait_for("!document.querySelector('#play').hidden")
+        before = client.evaluate("""(() => {
+          const stats = document.querySelector('#stats').getBoundingClientRect();
+          const play = document.querySelector('#play-label').getBoundingClientRect();
+          return {top:stats.top, bottom:stats.bottom, playBottom:play.bottom};
+        })()""")
+        assert before['playBottom'] < before['top']
+        client.evaluate("document.querySelector('#play').click()")
+        client.wait_for("!document.querySelector('.stream-controls').hidden")
+        after = client.evaluate("""(() => {
+          const stats = document.querySelector('#stats').getBoundingClientRect();
+          const controls = document.querySelector('.stream-controls').getBoundingClientRect();
+          return {bottom:stats.bottom, separated:stats.right <= controls.left || controls.bottom <= stats.top};
+        })()""")
+        assert after['bottom'] == before['bottom']
+        assert after['separated']
+
     @pytest.mark.parametrize('fail', [False, True], ids=['success', 'assertion-failure'])
     def test_controlled_sample_survives_activity_and_restores_after_scope(self, client, fail):
         previous = client.evaluate("window.previewDriver.sample")
