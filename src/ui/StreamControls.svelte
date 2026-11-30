@@ -18,12 +18,18 @@
     streamHovered = streamPinned = false;
   }
   function dismissStreamPanel(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.key !== 'Escape' || !streamOpen) return;
-    if (streamTrigger.parentElement?.contains(document.activeElement)) streamTrigger.focus();
+    if (event.defaultPrevented || event.key !== 'Escape' || !streamOpen) {
+      return;
+    }
+    if (streamTrigger.parentElement?.contains(document.activeElement)) {
+      streamTrigger.focus();
+    }
     closeStreamPanel();
   }
   $effect(() => {
-    if (!camera?.playing) closeStreamPanel();
+    if (!camera?.playing) {
+      closeStreamPanel();
+    }
   });
 </script>
 

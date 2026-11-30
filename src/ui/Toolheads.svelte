@@ -53,7 +53,9 @@
   let hoverBridge = $state({ height: 0, left: 0, right: 0 });
   let paths = $state<{ id: number; d: string; color: string; active: boolean }[]>([]);
   function measure() {
-    if (!root) return;
+    if (!root) {
+      return;
+    }
     if (!showTabs) {
       paths = [];
       return;

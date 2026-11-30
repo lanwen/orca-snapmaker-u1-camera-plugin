@@ -190,8 +190,9 @@ const stubImageURLs = (window) => {
         assert.equal(doc.querySelector('.cover-island'), null);
         assert.equal(doc.querySelectorAll('.fan-island').length, 2);
       }
-      if (doc.getElementById('image').hasAttribute('src'))
+      if (doc.getElementById('image').hasAttribute('src')) {
         doc.getElementById('image').dispatchEvent(new preview.window.Event('load'));
+      }
       await settle();
       assert.equal(doc.getElementById('stats').dataset.state, rendered, state);
       if (state.startsWith('status-')) {
@@ -209,7 +210,9 @@ const stubImageURLs = (window) => {
           age.hidden,
           !['status-retrying', 'status-no-success', 'status-expired'].includes(state),
         );
-        if (!age.hidden) assert.match(age.textContent, /12s/);
+        if (!age.hidden) {
+          assert.match(age.textContent, /12s/);
+        }
         assert.equal(doc.getElementById('hardware-stat').hidden, state !== 'status-recovered');
         assert.equal(doc.querySelector('[role="switch"]').disabled, state !== 'status-recovered');
       }
@@ -263,20 +266,29 @@ const stubImageURLs = (window) => {
       );
       assert.equal(preview.window.location.hash, `#${state}`);
       assert.equal(picker.getAttribute('aria-expanded'), 'false');
-      if (['phase-unknown', 'plan-only'].includes(state))
+      if (['phase-unknown', 'plan-only'].includes(state)) {
         assert.equal(doc.getElementById('printer').textContent, 'Printing');
+      }
       assert.equal(
         doc.getElementById('progress-bar').hasAttribute('data-shimmer'),
         ['printing', 'preparing', 'paused'].includes(rendered),
       );
       const bar = doc.getElementById('progress-bar');
-      if (state === 'preparing') assert.equal(bar.hasAttribute('data-heating'), true);
-      if (state === 'preparing-warm') assert.equal(bar.hasAttribute('data-heating'), false);
-      if (state === 'finishing')
+      if (state === 'preparing') {
+        assert.equal(bar.hasAttribute('data-heating'), true);
+      }
+      if (state === 'preparing-warm') {
+        assert.equal(bar.hasAttribute('data-heating'), false);
+      }
+      if (state === 'finishing') {
         assert.equal(doc.getElementById('stats-state').textContent, 'Finishing');
-      if (state === 'phase-unknown')
+      }
+      if (state === 'phase-unknown') {
         assert.equal(doc.getElementById('stats-state').textContent, 'Printing');
-      if (state === 'preparing-no-plan') assert.equal(doc.getElementById('plan-stat').hidden, true);
+      }
+      if (state === 'preparing-no-plan') {
+        assert.equal(doc.getElementById('plan-stat').hidden, true);
+      }
     }
     doc.body.dispatchEvent(
       new preview.window.KeyboardEvent('keydown', { key: '1', bubbles: true }),

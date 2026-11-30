@@ -13,7 +13,9 @@
   let tooltipTop = $state(0);
   let tooltipLeft = $state(0);
   function positionTooltip(event: Event) {
-    if (rpm === null) return;
+    if (rpm === null) {
+      return;
+    }
     const fan = event.currentTarget as HTMLElement;
     const panel = fan.closest('#stats')!;
     const bounds = fan.getBoundingClientRect();

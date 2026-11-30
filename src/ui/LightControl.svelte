@@ -10,7 +10,9 @@
   } = $props();
 
   function toggle() {
-    if (!disabled && value !== null) onchange(!value);
+    if (!disabled && value !== null) {
+      onchange(!value);
+    }
   }
 </script>
 

@@ -13,7 +13,9 @@ window.orca = {
     receive = callback;
   },
   postMessage(message) {
-    if (message.type === 'light') light = message.enabled === true;
+    if (message.type === 'light') {
+      light = message.enabled === true;
+    }
     if ((message.type === 'activity' && message.active) || message.type === 'light') {
       receive({ type: 'target', generation: 1, target: 'Workshop · Snapmaker U1' });
       receive({

@@ -29,10 +29,13 @@ export class WebRTCPlayback {
   close() {
     this.peer?.close();
     this.peer = null;
-    if (this.videoFrameRequest !== null)
+    if (this.videoFrameRequest !== null) {
       this.video.cancelVideoFrameCallback(this.videoFrameRequest);
+    }
     this.videoFrameRequest = this.videoFrameSample = null;
-    if (this.video.srcObject) this.video.srcObject = null;
+    if (this.video.srcObject) {
+      this.video.srcObject = null;
+    }
     this.visible = false;
     this.dimensions = '';
     this.fps = null;
@@ -46,14 +49,18 @@ export class WebRTCPlayback {
     try {
       const stats = await peer.getStats();
       const stream = this.video.srcObject;
-      if (this.peer !== peer || this.lastFrame !== frameAt || !stream) return;
+      if (this.peer !== peer || this.lastFrame !== frameAt || !stream) {
+        return;
+      }
       const receivingVideo = Array.from(stats.values()).some(
         (stat) =>
           stat.type === 'inbound-rtp' &&
           (stat.kind ?? stat.mediaType) === 'video' &&
           Math.abs(stat.timestamp - stat.lastPacketReceivedTimestamp) < 2000,
       );
-      if (!receivingVideo) return;
+      if (!receivingVideo) {
+        return;
+      }
       this.videoRecoveryAt = Date.now();
       this.fps = this.videoFrameSample = null;
       if (!this.video.paused) {
@@ -67,14 +74,20 @@ export class WebRTCPlayback {
     } catch {
       // The frame deadline still applies if stats or playback are unavailable.
     } finally {
-      if (this.peer === peer) this.videoStatsPending = false;
+      if (this.peer === peer) {
+        this.videoStatsPending = false;
+      }
     }
   }
 
   private measureVideoFPS(peer: RTCPeerConnection) {
-    if (typeof this.video.requestVideoFrameCallback !== 'function') return;
+    if (typeof this.video.requestVideoFrameCallback !== 'function') {
+      return;
+    }
     const sample: VideoFrameRequestCallback = (_, frame) => {
-      if (this.peer !== peer) return;
+      if (this.peer !== peer) {
+        return;
+      }
       const previous = this.videoFrameSample;
       if (!previous || frame.presentedFrames < previous.presentedFrames) {
         this.videoFrameSample = frame;
@@ -100,21 +113,31 @@ export class WebRTCPlayback {
       this.lastFrame = Date.now();
       peer.addTransceiver('video', { direction: 'recvonly' });
       peer.ondatachannel = ({ channel }) => {
-        if (channel.label === 'keepalive') channel.onmessage = () => channel.send('pong');
+        if (channel.label === 'keepalive') {
+          channel.onmessage = () => channel.send('pong');
+        }
       };
       peer.ontrack = ({ track }) => {
-        if (!current() || track.kind !== 'video') return;
+        if (!current() || track.kind !== 'video') {
+          return;
+        }
         this.video.srcObject = new MediaStream([track]);
         this.video.play().catch(() => {
-          if (current()) onFailure();
+          if (current()) {
+            onFailure();
+          }
         });
       };
       peer.onconnectionstatechange = () => {
-        if (current() && peer.connectionState === 'failed') onFailure();
+        if (current() && peer.connectionState === 'failed') {
+          onFailure();
+        }
       };
       await peer.setRemoteDescription({ type: 'offer', sdp });
       await peer.setLocalDescription(await peer.createAnswer());
-      if (!current()) return;
+      if (!current()) {
+        return;
+      }
       const sendAnswer = () => {
         if (current() && peer.iceGatheringState === 'complete' && peer.localDescription) {
           peer.onicegatheringstatechange = null;
@@ -124,12 +147,16 @@ export class WebRTCPlayback {
       peer.onicegatheringstatechange = sendAnswer;
       sendAnswer();
     } catch {
-      if (current()) onFailure();
+      if (current()) {
+        onFailure();
+      }
     }
   }
 
   sample(now: number): PlaybackSample | undefined {
-    if (!this.peer) return;
+    if (!this.peer) {
+      return;
+    }
     const time = this.video.currentTime;
     if (time > this.videoTime) {
       const frames = this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
@@ -150,10 +177,13 @@ export class WebRTCPlayback {
       this.lastFrame = now;
       return 'frame';
     }
-    if (now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) return 'failed';
+    if (now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) {
+      return 'failed';
+    }
     if (this.visible && this.video.srcObject && now - this.lastFrame > 1000) {
-      if (this.videoRecoveryAt === null && !this.videoStatsPending)
+      if (this.videoRecoveryAt === null && !this.videoStatsPending) {
         void this.recoverVideo(this.peer, this.lastFrame);
+      }
       return 'stalled';
     }
   }

@@ -116,10 +116,12 @@ export class Camera {
       this.statsAt = at;
     } else {
       this.pauseObservedAt = null;
-      if (unavailable)
+      if (unavailable) {
         this.statusInterruptedAt ??=
           previous && previous.state !== 'unavailable' ? Math.min(at, this.statsAt + 10000) : at;
-      else this.statusInterruptedAt = null;
+      } else {
+        this.statusInterruptedAt = null;
+      }
       this.statsAt = 0;
     }
     this.stats = stats ?? (unavailable ? { state: 'unavailable' } : null);
@@ -165,7 +167,9 @@ export class Camera {
         }
       },
       () => {
-        if (current()) this.fallBackToImages();
+        if (current()) {
+          this.fallBackToImages();
+        }
       },
     );
   }
@@ -183,7 +187,9 @@ export class Camera {
   };
 
   play = () => {
-    if (document.hidden || !this.supported) return;
+    if (document.hidden || !this.supported) {
+      return;
+    }
     this.playing = true;
     this.videoSelected = this.webrtc.supported;
     this.notice = '';
@@ -196,8 +202,9 @@ export class Camera {
   };
 
   switchStream(video: boolean) {
-    if (!this.playing || !this.videoAvailable || video === this.videoSelected || document.hidden)
+    if (!this.playing || !this.videoAvailable || video === this.videoSelected || document.hidden) {
       return;
+    }
     this.bridge.postMessage({
       type: 'activity',
       active: true,
@@ -222,16 +229,21 @@ export class Camera {
 
   tick = () => {
     this.now = Date.now();
-    if (this.noticeAt !== null && this.now - this.noticeAt > 5000) this.notice = this.pendingNotice;
-    if (this.stats && this.stats.state !== 'unavailable' && this.now - this.statsAt >= 10000)
+    if (this.noticeAt !== null && this.now - this.noticeAt > 5000) {
+      this.notice = this.pendingNotice;
+    }
+    if (this.stats && this.stats.state !== 'unavailable' && this.now - this.statsAt >= 10000) {
       this.setStats(null, true);
+    }
     if (this.lightAt !== null && this.now - this.lightAt >= 10000) {
       this.light = null;
       this.lightDisabled = true;
       this.lightAt = null;
     }
     if (document.hidden) {
-      if (this.active) this.hide();
+      if (this.active) {
+        this.hide();
+      }
       return;
     }
     this.active = true;
@@ -247,7 +259,9 @@ export class Camera {
     }
     if (this.playing && this.imageVisible && this.now - this.lastSnapshotAt > 1000) {
       this.issueAt ??= this.lastSnapshotAt;
-      if (!this.issue) this.issue = 'Camera not updating';
+      if (!this.issue) {
+        this.issue = 'Camera not updating';
+      }
     }
     this.bridge.postMessage({
       type: 'activity',
@@ -272,7 +286,9 @@ export class Camera {
   };
 
   private receive = (data: HostMessage) => {
-    if (!this.active || document.hidden) return;
+    if (!this.active || document.hidden) {
+      return;
+    }
     if (data.type === 'selection_changed') {
       this.generation = -1;
       this.resetStatus();
@@ -285,7 +301,9 @@ export class Camera {
       return;
     }
     if (data.type === 'target' && data.generation !== undefined && data.target !== undefined) {
-      if (this.generation >= 0 && data.generation < this.generation) return;
+      if (this.generation >= 0 && data.generation < this.generation) {
+        return;
+      }
       const changed = this.generation !== data.generation || this.target !== data.target;
       if (changed && !data.stream_switch) {
         this.resetStatus();
@@ -302,7 +320,9 @@ export class Camera {
         this.clearImage();
         this.webrtc.close();
         this.imageDimensions = '';
-        if (data.stream_switch) this.videoSelected = data.stream_switch === 'webrtc';
+        if (data.stream_switch) {
+          this.videoSelected = data.stream_switch === 'webrtc';
+        }
         this.lastSnapshotAt = this.now = Date.now();
         this.issueAt = this.playing ? this.lastSnapshotAt : null;
         this.issue = this.playing ? 'Camera not responding' : '';
@@ -312,7 +332,9 @@ export class Camera {
       this.target = data.target;
       return;
     }
-    if (data.generation !== undefined && data.generation !== this.generation) return;
+    if (data.generation !== undefined && data.generation !== this.generation) {
+      return;
+    }
     if (data.error) {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
@@ -328,15 +350,18 @@ export class Camera {
       }
       this.lightDisabled = true;
       if (!this.targetUnavailable) {
-        if (this.playing) this.interrupt(data.error);
-        else {
+        if (this.playing) {
+          this.interrupt(data.error);
+        } else {
           this.noticeAt ??= Date.now();
           this.pendingNotice = data.error;
         }
       }
       return;
     }
-    if ('light_error' in data) this.lightError = data.light_error ?? '';
+    if ('light_error' in data) {
+      this.lightError = data.light_error ?? '';
+    }
     if ('light' in data) {
       this.light = data.light ?? null;
       this.lightDisabled = this.light === null;
@@ -357,19 +382,24 @@ export class Camera {
       }
     }
     if (data.failed && data.camera) {
-      if (this.playing) this.interrupt(data.camera);
-      else {
+      if (this.playing) {
+        this.interrupt(data.camera);
+      } else {
         this.noticeAt ??= Date.now();
         this.pendingNotice = data.camera.replace(/\.$/, '');
       }
     }
-    if (!this.playing) return;
+    if (!this.playing) {
+      return;
+    }
     if (data.video_offer && this.videoSelected && !this.webrtc.active && !this.imageVisible) {
       this.videoAvailable = true;
       this.connectVideo(data.video_offer);
     }
     if (data.image) {
-      if (this.webrtc.active) this.webrtc.close();
+      if (this.webrtc.active) {
+        this.webrtc.close();
+      }
       this.videoSelected = false;
       const { generation: frameGeneration, fps = 0, frozen } = data;
       this.snapshots.show(data.image, (size) => {
@@ -383,14 +413,16 @@ export class Camera {
           this.imageDimensions = width && height ? `${width} × ${height}` : '';
           this.now = Date.now();
           this.fps = fps;
-          if (frozen) this.interrupt('Camera not updating');
-          else {
+          if (frozen) {
+            this.interrupt('Camera not updating');
+          } else {
             this.issueAt = null;
             this.issue = '';
           }
         }
-        if (this.active && this.playing && this.generation === frameGeneration)
+        if (this.active && this.playing && this.generation === frameGeneration) {
           this.bridge.postMessage({ type: 'frame', generation: frameGeneration });
+        }
       });
     }
   };

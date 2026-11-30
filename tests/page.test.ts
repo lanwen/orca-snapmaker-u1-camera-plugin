@@ -69,8 +69,9 @@ const image = () => element('img[alt]') as HTMLImageElement;
 const progress = () => element('[role="progressbar"]');
 const numbers = (node: HTMLElement) => (node.textContent?.match(/\d+\.\d+|\d+/g) ?? []).map(Number);
 const publish = (data: HostMessage) => {
-  if (data.image && !data.image.startsWith('data:'))
+  if (data.image && !data.image.startsWith('data:')) {
     data = { ...data, image: 'data:image/jpeg;base64,' + btoa(data.image) };
+  }
   if (data.stats && !data.stats.tools) {
     const stats = { ...data.stats };
     data = { ...data, stats };
@@ -87,8 +88,9 @@ const publish = (data: HostMessage) => {
           }
         : {}),
     }));
-    if (stats.tool === undefined && stats.hotend)
+    if (stats.tool === undefined && stats.hotend) {
       stats.tools[0] = { state: 'connected', heater: stats.hotend };
+    }
   }
   flushSync(() => receive(data));
 };
@@ -519,8 +521,12 @@ for (const reset of ['generation', 'target', 'selection', 'hide', 'unsupported']
     publish({ generation: 1, stats: { ...metrics, state: 'paused' } });
     assert.equal(visible(field('status-age')), true);
     let generation = 1;
-    if (reset === 'generation') selectPrinter((generation = 2));
-    if (reset === 'target') selectPrinter(1, 'Another target');
+    if (reset === 'generation') {
+      selectPrinter((generation = 2));
+    }
+    if (reset === 'target') {
+      selectPrinter(1, 'Another target');
+    }
     if (reset === 'selection') {
       publish({ type: 'selection_changed' });
       selectPrinter((generation = 2));
@@ -659,9 +665,15 @@ for (const reset of ['generation', 'target', 'selection', 'hide', 'unsupported']
     advance(3000);
     publish({ generation: 1, stats: null, status_error: 'timeout' });
     assert.equal(visible(field('status-age')), true);
-    if (reset === 'generation') selectPrinter(2);
-    if (reset === 'target') selectPrinter(1, 'Another target');
-    if (reset === 'selection') publish({ type: 'selection_changed' });
+    if (reset === 'generation') {
+      selectPrinter(2);
+    }
+    if (reset === 'target') {
+      selectPrinter(1, 'Another target');
+    }
+    if (reset === 'selection') {
+      publish({ type: 'selection_changed' });
+    }
     if (reset === 'hide') {
       setVisible(false);
       setVisible(true);
@@ -1029,8 +1041,12 @@ for (const phase of ['printing', 'unknown', 'finishing'] as const) {
     assert.equal(visible(field('plan-value')), true);
     assert.deepEqual(numbers(field('plan-value')), [35]);
     assert.equal(visible(field('finish-value')), false);
-    if (phase === 'unknown') assert.equal(visible(field('stats-message')), false);
-    if (phase === 'finishing') assert.equal(field('stats-state').textContent, 'Finishing');
+    if (phase === 'unknown') {
+      assert.equal(visible(field('stats-message')), false);
+    }
+    if (phase === 'finishing') {
+      assert.equal(field('stats-state').textContent, 'Finishing');
+    }
     assert.equal(progress().hasAttribute('data-shimmer'), true);
   });
 }
@@ -1346,8 +1362,9 @@ for (const outcome of ['load', 'error'] as const) {
     settleFrame(outcome);
     assert.deepEqual(frames(), [{ type: 'frame', generation: 1 }]);
     assert.equal(visible(image()), outcome === 'load');
-    if (outcome === 'error')
+    if (outcome === 'error') {
       assert.ok(field('camera').textContent?.trim(), 'A failed image has an explanation');
+    }
     publish({ generation: 1, image: 'frame-two' });
     settleFrame();
     assert.equal(visible(image()), true, 'The feed recovers with the next frame');
@@ -1375,11 +1392,21 @@ for (const action of ['error', 'stop', 'hide', 'generation', 'unmount'] as const
     start();
     publish({ generation: 1, image: 'pending' });
     assert.equal(activeURLs.size, 1);
-    if (action === 'error') settleFrame('error');
-    if (action === 'stop') click(button('stop'));
-    if (action === 'hide') setVisible(false);
-    if (action === 'generation') selectPrinter(2);
-    if (action === 'unmount') await unmount(app);
+    if (action === 'error') {
+      settleFrame('error');
+    }
+    if (action === 'stop') {
+      click(button('stop'));
+    }
+    if (action === 'hide') {
+      setVisible(false);
+    }
+    if (action === 'generation') {
+      selectPrinter(2);
+    }
+    if (action === 'unmount') {
+      await unmount(app);
+    }
     assert.equal(activeURLs.size, 0);
     assert.equal(vi.mocked(URL.revokeObjectURL).mock.calls.length, 1);
   });
@@ -1408,12 +1435,16 @@ test('repeated playback and visibility cycles leave no frame URLs outstanding', 
     click(button('play'));
     selectPrinter(++generation);
     publish({ generation, image: 'frame' });
-    if (cycle % 2 === 0) settleFrame();
+    if (cycle % 2 === 0) {
+      settleFrame();
+    }
     if (cycle % 3 === 0) {
       setVisible(false);
       setVisible(true);
       selectPrinter(++generation);
-    } else click(button('stop'));
+    } else {
+      click(button('stop'));
+    }
     assert.equal(activeURLs.size, 0);
     assert.equal(visible(button('play')), true);
   }
