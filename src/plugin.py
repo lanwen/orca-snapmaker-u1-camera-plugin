@@ -57,9 +57,8 @@ def filament_text(value):
     return value.strip() if isinstance(value, str) and value.strip() and value.strip().upper() != "NONE" else None
 
 
-def filament_profile(metadata, config, tool):
+def filament_profile(metadata, mapping, tool):
     raw = metadata.get("filament_name")
-    mapping = config.get("extruder_map_table")
     if (tool is None or metadata.get("slicer") not in ("OrcaSlicer", "SnapmakerOrca")
             or not isinstance(raw, str) or not isinstance(mapping, list)):
         return None
@@ -87,7 +86,7 @@ def filament_profile(metadata, config, tool):
     return profiles.pop() if len(profiles) == 1 else None
 
 
-def print_metrics(status, metadata=None):
+def print_metrics(status, metadata=None, *, slice_source=None):
     stats = status.get("print_stats") or {}
     state = stats.get("state", "Unknown")
 
@@ -128,6 +127,7 @@ def print_metrics(status, metadata=None):
     match = re.fullmatch(r"extruder([1-3]?)", name) if isinstance(name, str) else None
     index = int(match[1] or 0) if match else None
     config = status.get("print_task_config") or {}
+    slice_metadata, mapping = slice_source or (metadata, config.get("extruder_map_table"))
 
     def filament(field, tool):
         values = config.get(field)
@@ -144,14 +144,15 @@ def print_metrics(status, metadata=None):
                       "parked" if physical == "PARKED" else
                       "unknown" if physical is not None else
                       "connected" if tool == index else "unknown")
-        color = filament("filament_color_rgba", tool)
+        present = filament("filament_exist", tool)
+        color = filament("filament_color_rgba", tool) if present is not False else None
         color = "#" + color[:6] if isinstance(color, str) and re.fullmatch(r"[0-9a-fA-F]{8}", color) else None
         tools.append({"state": head_state,
                       "material": filament_text(filament("filament_type", tool)),
                       "material_vendor": filament_text(filament("filament_vendor", tool)),
                       "material_subtype": filament_text(filament("filament_sub_type", tool)),
-                      "material_profile": filament_profile(metadata, config, tool),
-                      "filament_present": filament("filament_exist", tool) if type(filament("filament_exist", tool)) is bool else None,
+                      "material_profile": filament_profile(slice_metadata, mapping, tool),
+                      "filament_present": present if type(present) is bool else None,
                       "color": color, "nozzle_diameter": nonnegative(head.get("nozzle_diameter")) or None,
                       "heater": {key: nonnegative(head.get(key)) for key in ("temperature", "target")}})
     connected = [tool for tool, head in enumerate(tools) if head["state"] == "connected"]
@@ -196,6 +197,8 @@ class Printer:
         self.previous_run = None
         self.metadata = None
         self.metadata_retry_at = 0
+        self.slice_metadata = {}
+        self.slice_mapping = None
 
     def start_monitor(self):
         self.http.start_monitor()
@@ -248,10 +251,16 @@ class Printer:
         self.previous_run = run
         if new_run or not active:
             self.metadata, self.metadata_retry_at = None, 0
+            self.slice_metadata, self.slice_mapping = {}, None
         if time.monotonic() >= self.metadata_retry_at:
             self.metadata = None
+        if active:
+            mapping = (status.get("print_task_config") or {}).get("extruder_map_table")
+            if isinstance(mapping, list) and mapping:
+                self.slice_mapping = mapping
         led = status.get("led cavity_led", {}).get("color_data")
-        return {"light": bool(led[0][3]) if led else None, "stats": print_metrics(status, self.metadata)}
+        return {"light": bool(led[0][3]) if led else None,
+                "stats": print_metrics(status, self.metadata, slice_source=(self.slice_metadata, self.slice_mapping))}
 
     def refresh_metadata(self):
         """Fetch after publishing live status; use the cache on the next live query."""
@@ -268,6 +277,10 @@ class Printer:
                 size = nonnegative(metadata.get("size"))
                 if size is None or run[4] is None or size == run[4]:
                     self.metadata = metadata
+                    if metadata.get("filament_name"):
+                        self.slice_metadata = metadata
+                else:
+                    self.slice_metadata = {}
         except Exception:
             pass  # Optional metadata must not hide live printer status.
 
