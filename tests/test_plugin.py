@@ -48,6 +48,7 @@ class Endpoint(BaseHTTPRequestHandler):
     payloads = []
     status_code = 200
     status_body = None
+    webcams = []
 
     def do_GET(self):
         self.requests.append((self.path, self.headers.get("X-Api-Key")))
@@ -61,6 +62,8 @@ class Endpoint(BaseHTTPRequestHandler):
             self.wfile.write(b"\xff\xd8test-jpeg")
         elif self.path == "/large":
             self.wfile.write(b"123456")
+        elif self.path == "/server/webcams/list":
+            self.wfile.write(json.dumps({"result": {"webcams": self.webcams}}).encode())
         elif self.path.startswith("/printer/objects/query?") and self.status_body is not None:
             self.wfile.write(self.status_body)
         elif self.path.startswith("/printer/objects/query?"):
@@ -77,6 +80,11 @@ class Endpoint(BaseHTTPRequestHandler):
         self.requests.append((self.path, self.headers.get("X-Api-Key"), self.headers.get("Content-Type")))
         self.send_response(200)
         self.end_headers()
+        if self.path == "/webcam/webrtc":
+            result = ({"type": "offer", "id": "session", "sdp": "v=0\r\n"}
+                      if payload["type"] == "request" else {"type": "ok"})
+            self.wfile.write(json.dumps(result).encode())
+            return
         self.wfile.write(json.dumps({"result": payload}).encode())
 
     def log_message(self, *args):
@@ -322,6 +330,31 @@ class TestClient:
         printer.snapshot()
         assert Endpoint.requests[-1][0] != first_request, 'Repeated snapshots must bypass the HTTP cache'
         assert Endpoint.requests[-1][1] == 'secret'
+
+    @pytest.mark.parametrize("service,path,enabled,available", [
+        ("webrtc-camerastreamer", "/webcam/webrtc", True, True),
+        ("webrtc-camerastreamer", "/webcam/webrtc", False, False),
+        ("webrtc-camerastreamer", "http://other.local/webcam/webrtc", True, False),
+        ("mjpegstreamer-adaptive", "/webcam/webrtc", True, False),
+    ])
+    def test_internal_video_signaling_uses_only_the_advertised_printer_endpoint(
+            self, http_endpoint, service, path, enabled, available):
+        listing = [{"name": "case", "service": service, "stream_url": path, "enabled": enabled}]
+        client = plugin.HttpClient(http_endpoint, "printer-key")
+        with patch.object(Endpoint, "webcams", listing):
+            offer = client.camera_video_offer()
+        assert Endpoint.requests[0] == ("/server/webcams/list", "printer-key")
+        if not available:
+            assert offer is None
+            assert len(Endpoint.requests) == 1
+            return
+        answer = "v=0\r\na=candidate:1"
+        client.camera_video_answer(offer["id"], answer)
+        assert Endpoint.requests[1:] == [("/webcam/webrtc", "printer-key", "application/json")] * 2
+        assert Endpoint.payloads[-2:] == [
+            {"type": "request", "keepAlive": True},
+            {"type": "answer", "id": offer["id"], "sdp": answer},
+        ]
 
     def test_fps_counts_new_images_instead_of_downloads(self, http_endpoint):
         printer = plugin.Printer(http_endpoint)
@@ -1624,6 +1657,41 @@ class TestWorkerPolling:
 
 
 class TestWorker:
+    @pytest.mark.parametrize("has_offer", [True, False])
+    def test_video_announces_fallback_before_the_first_snapshot(self, make_page, worker, has_offer):
+        client = Mock()
+        client.status.return_value = {}
+        offer = {"id": "printer-session", "sdp": "v=0\r\n"}
+        client.video_offer.return_value = offer if has_offer else None
+        client.video_answer.side_effect = plugin.InvalidResponse("Rejected")
+        client.snapshot.return_value = {"image": "frame"}
+        monitor = worker.monitor
+        monitor.client_factory = lambda *target: client
+        page = make_page({}, {"host": "printer.local"})
+        page.monitor = monitor
+        page.on_message({"type": "activity", "active": True, "playing": True, "mode": "webrtc"})
+        generation = monitor.generation
+        expected = []
+        if has_offer:
+            eventually(lambda: any(message.get("type") == "video_offer" for message in worker.messages))
+            answer = "v=0\r\ns=Browser answer\r\n"
+            message = {"type": "video_answer", "generation": generation, "sdp": answer}
+            page.on_message(message)
+            page.on_message(message)
+            expected.append({"type": "video_offer", "generation": generation, "sdp": offer["sdp"]})
+        eventually(lambda: any("image" in message for message in worker.messages))
+        if has_offer:
+            client.video_answer.assert_called_once_with(offer["id"], answer)
+        else:
+            client.video_answer.assert_not_called()
+        client.video_offer.assert_called_once_with()
+        media = [message for message in worker.messages
+                 if message.get("type") in ("video_offer", "stream_mode") or "image" in message]
+        assert media == expected + [
+            {"type": "stream_mode", "generation": generation, "mode": "snapshots"},
+            {"generation": generation, "image": "frame"},
+        ]
+
 
     @pytest.mark.parametrize('operation,unload', [(operation, unload) for operation in ('status', 'start_monitor', 'snapshot') for unload in (False, True)], ids=['status-target-change', 'status-unload', 'start_monitor-target-change', 'start_monitor-unload', 'snapshot-target-change', 'snapshot-unload'])
     def test_target_change_and_unload_interrupt_active_http(self, operation, unload):
@@ -2048,6 +2116,45 @@ class TestHeartbeat:
         state.activity()
         state.monitor.update(state.monitor.target, playing=False)
         assert len(state.targets) == 1
+
+    def test_stream_switch_restarts_playback_and_rejects_old_page_messages(self, heartbeat_page):
+        state = heartbeat_page
+        state.activity()
+        state.activity(playing=True)
+        generation = state.monitor.generation
+        switch = {"type": "stream_mode"}
+        state.page.on_message(dict(switch, generation=generation, mode="webrtc"))
+        assert state.targets[-1]["stream_switch"] is True
+        assert state.targets[-1]["mode"] == "webrtc"
+        assert state.monitor.generation > generation
+        state.page.on_message(dict(switch, generation=generation, mode="snapshots"))
+        assert state.targets[-1]["mode"] == "webrtc"
+        state.page.on_message(dict(switch, generation=state.monitor.generation, mode="snapshots"))
+        assert state.targets[-1]["mode"] == "snapshots"
+
+    @pytest.mark.parametrize("change", ["expired", "host"])
+    def test_delayed_video_answer_cannot_start_playback(self, make_page, worker, change):
+        config = {"host": "printer.local"}
+        page = make_page({}, config)
+        monitor = page.monitor = worker.monitor
+        client = Mock()
+        client.status.return_value = {}
+        client.video_offer.return_value = {"id": "printer-session", "sdp": "v=0\r\n"}
+        monitor.client_factory = lambda *target: client
+        page.on_message({"type": "activity", "active": True, "playing": True, "mode": "webrtc"})
+        eventually(lambda: any(message.get("type") == "video_offer" for message in worker.messages))
+        generation = monitor.generation
+        page.selected_target = Mock(wraps=page.selected_target)
+        if change == "expired":
+            with monitor.condition:
+                monitor.expires = 0
+        else:
+            config["host"] = "different.local"
+        page.on_message({"type": "video_answer", "generation": generation, "sdp": "v=0\r\n"})
+        assert [message["generation"] for message in worker.messages if message.get("type") == "target"] == [generation]
+        assert not monitor.current(monitor.generation)
+        client.video_answer.assert_not_called()
+        page.selected_target.assert_not_called()
 
     @pytest.mark.parametrize("kind", ["activity", "light"])
     def test_selection_at_atomic_application_boundary_cannot_restore_or_command_the_old_target(self, heartbeat_page, kind):
@@ -2476,7 +2583,7 @@ class TestTarget:
             assert page.selected_target() == ('http://u1.local', '')
         page.monitor = Mock(condition=threading.Condition(), target=None, generation=0)
         page.on_message({"type": "activity", "active": True, "playing": True})
-        page.monitor.apply.assert_called_once_with(page.monitor.session.return_value, ("http://u1.local", ""), None, True)
+        page.monitor.apply.assert_called_once_with(page.monitor.session.return_value, ("http://u1.local", ""), None, True, None)
         page.get_config = lambda: '{"host":"file:///tmp/invalid"}'
         with pytest.raises(ValueError):
             page.selected_target()

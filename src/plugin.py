@@ -3,6 +3,8 @@
 import base64
 import csv
 from collections import deque, namedtuple
+from dataclasses import dataclass
+from enum import Enum
 import hashlib
 import json
 import math
@@ -207,6 +209,12 @@ class Printer:
     def start_monitor(self):
         self.http.start_monitor()
 
+    def video_offer(self):
+        return self.http.camera_video_offer()
+
+    def video_answer(self, session, sdp):
+        self.http.camera_video_answer(session, sdp)
+
     def snapshot(self):
         snapshot = self.http.camera_snapshot()
         data = snapshot.data
@@ -310,6 +318,21 @@ SessionToken = namedtuple("SessionToken", "monitor generation incoming kind acti
 Connection = namedtuple("Connection", "config target error deadline revision")
 
 
+class StreamPhase(Enum):
+    SNAPSHOTS = "snapshots"  # Poll JPEGs after selection or video fallback.
+    DISCOVER_VIDEO = "discover_video"  # Look for a WebRTC offer for the current generation.
+    VIDEO = "video"  # The printer accepted the answer and sends video directly.
+
+
+@dataclass(frozen=True)
+class PendingVideo:
+    offer_id: str
+    answer: str | None = None
+
+
+STREAM_COMMANDS = ("stream_mode", "video_answer", "video_failed")
+
+
 class Monitor:
     """One worker; short page leases prevent abandoned views from keeping cameras awake."""
 
@@ -323,22 +346,24 @@ class Monitor:
         self.light = None
         self.playing = False
         self.frame_ready = True
+        self.stream: StreamPhase | PendingVideo = StreamPhase.SNAPSHOTS
         self.closed = False
         self.client = None
         self.thread = threading.Thread(target=self.run, name="U1 camera", daemon=True)
         self.thread.start()
 
-    def _update(self, target, enabled=None, playing=None, invalidate=False):
+    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False):
         if self.closed:
             return self.generation
         target_changed = (invalidate or target != self.target
                           or bool(target) and time.monotonic() >= self.expires)
         playback_changed = type(playing) is bool and playing != self.playing
-        if target_changed or playback_changed:
+        if target_changed or playback_changed or switch:
             if self.client is not None:
                 self.close_client(self.client)
             self.generation += 1
             self.frame_ready = True
+            self.stream = StreamPhase.DISCOVER_VIDEO if mode == "webrtc" else StreamPhase.SNAPSHOTS
         if target_changed:
             self.light = None
         self.target = target
@@ -350,8 +375,13 @@ class Monitor:
         if type(enabled) is bool and target:
             self.light = enabled
         # Announce the generation before the worker can publish a frame for it.
-        if target and (target_changed or playback_changed):
-            self.publish({"type": "target", "target": target[0], "generation": self.generation})
+        if target and (target_changed or playback_changed or switch):
+            message = {"type": "target", "target": target[0], "generation": self.generation}
+            if self.playing:
+                message["mode"] = "webrtc" if self.stream is StreamPhase.DISCOVER_VIDEO else "snapshots"
+            if switch:
+                message["stream_switch"] = True
+            self.publish(message)
         self.condition.notify()
         return self.generation
 
@@ -365,7 +395,8 @@ class Monitor:
                                (type(generation) is not int or generation != self.generation)):
                 return None
             active = self.current(self.generation)
-            if kind == "frame" and (generation is None or not active or not self.playing):
+            if (kind == "frame" or kind in STREAM_COMMANDS) and (
+                    generation is None or not active or not self.playing):
                 return None
             if kind == "light" and generation is not None and not active:
                 return None
@@ -384,7 +415,7 @@ class Monitor:
             return SessionToken(self, self.generation, None,
                                 token.kind if token else "activity", False, 0)
 
-    def apply(self, token, target, enabled=None, playing=None):
+    def apply(self, token, target, enabled=None, playing=None, mode=None):
         with self.condition:
             if not self._matches(token):
                 return False
@@ -396,8 +427,55 @@ class Monitor:
                       and self.renew(target, token.incoming, enabled, playing)):
                 if token.incoming is None and self.target is not None:
                     self._update(None)  # A fresh page needs its own target handshake.
-                self._update(target, enabled, playing)
+                self._update(target, enabled, playing, mode=mode)
             return True
+
+    def apply_stream_command(self, token, target, value):
+        with self.condition:
+            if not (token.active and token.incoming == self.generation and self._matches(token)
+                    and self.playing and target == self.target):
+                return
+            stream = self.stream
+            match token.kind:
+                case "stream_mode":
+                    if value in ("webrtc", "snapshots"):
+                        self._update(target, mode=value, switch=True)
+                case "video_answer":
+                    if (isinstance(stream, PendingVideo) and stream.answer is None
+                            and isinstance(value, str) and len(value) <= 32_768 and value.startswith("v=0")):
+                        self.stream = PendingVideo(stream.offer_id, value)
+                        self.condition.notify()
+                case "video_failed":
+                    self._fall_back_to_snapshots()
+
+    def _fall_back_to_snapshots(self):
+        if self.stream is not StreamPhase.SNAPSHOTS:
+            self.stream = StreamPhase.SNAPSHOTS
+            self.emit(self.generation, {"type": "stream_mode", "mode": "snapshots"})
+            self.condition.notify()
+
+    def _advance_video(self, client, generation, stream):
+        offer = None
+        try:
+            if stream is StreamPhase.DISCOVER_VIDEO:
+                offer = client.video_offer()
+                next_stream = PendingVideo(offer["id"]) if offer else StreamPhase.SNAPSHOTS
+            elif isinstance(stream, PendingVideo) and stream.answer is not None:
+                client.video_answer(stream.offer_id, stream.answer)
+                next_stream = StreamPhase.VIDEO
+            else:
+                return
+        except (OSError, RuntimeError):
+            next_stream = StreamPhase.SNAPSHOTS
+        with self.condition:
+            if not self.current(generation) or self.stream is not stream:
+                return
+            if next_stream is StreamPhase.SNAPSHOTS:
+                self._fall_back_to_snapshots()
+                return
+            self.stream = next_stream
+            if offer:
+                self.emit(generation, {"type": "video_offer", "sdp": offer["sdp"]})
 
     def renew(self, target, generation, enabled=None, playing=None):
         with self.condition:
@@ -452,11 +530,19 @@ class Monitor:
                             self.condition.wait(timeout=min(self.expires, retry_at) - now)
                             continue
                     else:
-                        camera_due = playing and now >= retry_at and (now >= keepalive_at or self.frame_ready)
+                        stream = self.stream
+                        snapshots = stream is StreamPhase.SNAPSHOTS
+                        camera_due = playing and now >= retry_at and (
+                            (now >= keepalive_at or self.frame_ready) if snapshots else
+                            stream is StreamPhase.DISCOVER_VIDEO
+                            or isinstance(stream, PendingVideo) and stream.answer is not None
+                        )
                         if self.light is None and now < status_at and not camera_due:
                             deadlines = [self.expires, status_at]
-                            if playing:
-                                deadlines.append(retry_at if now < retry_at else keepalive_at)
+                            if playing and now < retry_at:
+                                deadlines.append(retry_at)
+                            elif playing and snapshots:
+                                deadlines.append(keepalive_at)
                             self.condition.wait(timeout=min(deadlines) - now)
                             continue
                 try:
@@ -500,6 +586,13 @@ class Monitor:
                     if not self.current(generation):
                         continue
                     if not playing or time.monotonic() < retry_at:
+                        continue
+                    with self.condition:
+                        if generation != self.generation:
+                            continue
+                        stream = self.stream
+                    if stream is not StreamPhase.SNAPSHOTS:
+                        self._advance_video(client, generation, stream)
                         continue
                     if time.monotonic() >= keepalive_at:
                         client.start_monitor()
@@ -618,6 +711,21 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             return None
         return cached, token
 
+    def stream_command(self, monitor, token, data):
+        connection = self.connection
+        if connection is None or connection.error:
+            return
+        config = json.loads(self.get_config())
+        if self.monitor is not monitor or self.connection is not connection:
+            return
+        if config != connection.config:
+            if monitor.invalidate(token) is not None and self.connection is connection:
+                self.connection = None
+                self.connection_revision += 1
+            return
+        value = data.get("sdp") if token.kind == "video_answer" else data.get("mode")
+        monitor.apply_stream_command(token, connection.target, value)
+
     def allow_preset_connection(self, config):
         allowed = config.get("allow_preset_connection")
         if type(allowed) is bool:
@@ -696,12 +804,12 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         if not isinstance(data, dict):
             return
         kind = data.get("type")
-        if kind not in ("activity", "light", "frame"):
+        if kind not in ("activity", "light", "frame", *STREAM_COMMANDS):
             return
         generation = data.get("generation")
         monitor = self.monitor
         if monitor is None:
-            if generation is not None or kind == "frame":
+            if generation is not None or kind == "frame" or kind in STREAM_COMMANDS:
                 return
             token = None
         else:
@@ -713,6 +821,9 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             return
         revision = self.connection_revision
         try:
+            if kind in STREAM_COMMANDS:
+                self.stream_command(monitor, token, data)
+                return
             resolved = self.activity_target(monitor, token, check_config=kind != "frame")
             if resolved is None:
                 return
@@ -735,7 +846,8 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                 return
             enabled = data.get("enabled") if kind == "light" else None
             playing = data.get("playing") if kind == "activity" else None
-            monitor.apply(token, connection.target, enabled, playing)
+            mode = data.get("mode") if playing is True else None
+            monitor.apply(token, connection.target, enabled, playing, mode)
         except Exception as error:
             if revision != self.connection_revision or self.monitor is not monitor:
                 return

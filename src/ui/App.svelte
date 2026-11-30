@@ -4,31 +4,37 @@
   import PrintStats from './PrintStats.svelte';
   import PrintState from './PrintState.svelte';
   import LightControl from './LightControl.svelte';
+  import StreamControls from './StreamControls.svelte';
+  import { StatusDelivery, StreamState } from './types';
 
-  let image: HTMLImageElement;
+  const statusAnnouncements = {
+    [StatusDelivery.Waiting]: 'Waiting for printer status.',
+    [StatusDelivery.Fresh]: 'Printer status current.',
+    [StatusDelivery.Retrying]: 'Printer status unavailable. Waiting for a new reading.',
+  } satisfies Record<StatusDelivery, string>;
+
+  let viewport: HTMLDivElement;
   let camera = $state<Camera>();
+  const statusRetrying = $derived(camera?.statusDelivery === StatusDelivery.Retrying);
+  const statusWaiting = $derived(camera?.statusDelivery === StatusDelivery.Waiting);
+  const streamRetrying = $derived(camera?.streamStatus.state === StreamState.Error);
   const timerStart = $derived(
-    camera?.statusDelivery === 'retrying'
-      ? camera.statusInterruptedAt
-      : (camera?.pauseObservedAt ?? null),
+    statusRetrying ? (camera?.statusInterruptedAt ?? null) : (camera?.pauseObservedAt ?? null),
   );
   const stateAge = $derived(
     timerStart === null ? null : Math.max(0, Math.floor(((camera?.now ?? 0) - timerStart) / 1000)),
   );
   const timerMeaning = $derived(
-    camera?.statusDelivery === 'retrying'
+    statusRetrying
       ? 'Time since printer status became unavailable'
       : 'Time since the printer pause was observed',
   );
-  const deliveryAnnouncement = $derived(
-    camera?.statusDelivery === 'retrying'
-      ? 'Printer status unavailable. Waiting for a new reading.'
-      : camera?.pauseObservedAt != null
-        ? 'Printer pause observed. Timer shows time since it was observed.'
-        : camera?.statusDelivery === 'fresh'
-          ? 'Printer status current.'
-          : 'Waiting for printer status.',
-  );
+  const deliveryAnnouncement = $derived.by(() => {
+    if (!statusRetrying && camera?.pauseObservedAt != null) {
+      return 'Printer pause observed. Timer shows time since it was observed.';
+    }
+    return statusAnnouncements[camera?.statusDelivery ?? StatusDelivery.Waiting];
+  });
   function age(seconds: number) {
     return seconds < 60
       ? seconds + 's'
@@ -45,13 +51,13 @@
     };
   });
   onMount(() => {
-    camera = new Camera(window.orca, image);
+    camera = new Camera(window.orca, viewport);
     return camera.start();
   });
 </script>
 
 <main class="viewer" aria-label="Snapmaker U1 camera">
-  <img bind:this={image} id="image" alt="Snapmaker U1 camera" hidden={!camera?.imageVisible} />
+  <div class="stream-view" bind:this={viewport}></div>
   <header>
     <div>
       <div class="printer-title">
@@ -59,17 +65,13 @@
         <span
           id="status-delivery"
           data-state={camera?.statusDelivery}
-          class:sr-only={camera?.statusDelivery !== 'waiting'}
+          class:sr-only={!statusWaiting}
           hidden={!camera?.statusDelivery}
         >
           <span id="status-delivery-label" class="sr-only" role="status" aria-atomic="true"
             >{deliveryAnnouncement}</span
           >
-          <span
-            id="status-delivery-value"
-            aria-hidden="true"
-            hidden={camera?.statusDelivery !== 'waiting'}>Waiting</span
-          >
+          <span id="status-delivery-value" aria-hidden="true" hidden={!statusWaiting}>Waiting</span>
         </span>
       </div>
       <div class="printer-meta">
@@ -127,8 +129,8 @@
   </div>
   <div
     id="empty"
-    hidden={!camera?.playing || camera?.imageVisible}
-    data-retrying={camera?.streamState === 'error' || undefined}
+    hidden={!camera?.playing || camera?.streamVisible}
+    data-retrying={streamRetrying || undefined}
   >
     <div class="connection-pending">
       <svg viewBox="0 0 56 40" fill="none" stroke-linecap="round" aria-hidden="true">
@@ -142,7 +144,7 @@
         </g>
       </svg>
       <span role="status">
-        {camera?.streamState === 'error' ? 'Retrying connection…' : 'Connecting to camera…'}
+        {streamRetrying ? 'Retrying connection…' : 'Connecting to camera…'}
       </span>
     </div>
   </div>
@@ -153,38 +155,7 @@
       statusError={camera?.statusError ?? ''}
     />
     <div id="notice" role="status" hidden={!camera?.notice}>{camera?.notice}</div>
-    <div class="stream-controls" hidden={!camera?.playing}>
-      <div
-        id="camera"
-        role="status"
-        data-state={camera?.streamState}
-        title={camera?.imageVisible && camera?.issueAt !== null
-          ? 'Last image retained'
-          : 'Camera stream'}
-      >
-        <span
-          ><span class="sr-only"
-            >{camera?.streamState === 'live'
-              ? 'Live: '
-              : camera?.streamState === 'error'
-                ? 'Stream error: '
-                : 'Waiting: '}</span
-          >{camera?.status ?? ''}</span
-        >
-        <span class="stream-dot" aria-hidden="true"></span>
-      </div>
-      <button
-        id="stop"
-        type="button"
-        aria-label="Stop camera"
-        onclick={() => {
-          camera?.stop();
-          camera?.tick();
-        }}
-        ><svg viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2" /></svg
-        >Stop</button
-      >
-    </div>
+    <StreamControls {camera} />
   </footer>
 </main>
 
@@ -195,7 +166,12 @@
     isolation: isolate;
     background: #0b0e12;
   }
-  #image {
+  .stream-view,
+  .stream-view > :global(*) {
+    position: absolute;
+    inset: 0;
+  }
+  .stream-view > :global(*) {
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -426,82 +402,14 @@
   #notice {
     grid-column: 1;
   }
-  .stream-controls {
+  footer > :global(.stream-controls) {
     grid-column: 2;
     grid-row: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: end;
-    gap: 8px;
-    max-width: min(300px, 100%);
     justify-self: end;
   }
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  #camera {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 10px;
-    border: 1px solid transparent;
-    border-radius: 14px;
-    background: transparent;
-    pointer-events: auto;
-    font-variant-numeric: tabular-nums;
-    font-size: 12px;
-    color: #d7dee7;
-    line-height: 1.5;
-  }
-  #camera:hover {
-    background: #17202be8;
-    border-color: #ffffff40;
-  }
-  #camera[data-state='error'] {
-    border-color: #ff9999;
-  }
-  .stream-dot {
-    flex: 0 0 6px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #7abaff;
-  }
-  #camera[data-state='waiting'] .stream-dot {
-    background: #ffbb77;
-  }
-  #camera[data-state='error'] .stream-dot {
-    background: #ff9999;
-  }
-  #stop {
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 10px 16px;
-    border: 1px solid #ffffff40;
-    border-radius: 999px;
-    background: #17202bd9;
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-  #stop svg {
-    width: 12px;
-    height: 12px;
-    fill: currentColor;
-  }
-  .viewer:hover #stop,
-  .viewer:focus-within #stop {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    #stop {
-      opacity: 1;
-    }
+  .viewer:hover,
+  .viewer:focus-within {
+    --camera-stop-opacity: 1;
   }
   @media (max-width: 1080px) {
     footer {
@@ -510,7 +418,7 @@
     footer :global(#stats) {
       grid-column: 1 / -1;
     }
-    .stream-controls {
+    footer > :global(.stream-controls) {
       grid-row: 2;
     }
   }

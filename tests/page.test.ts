@@ -16,6 +16,7 @@ beforeEach(() => {
     'ResizeObserver',
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -68,8 +69,9 @@ const image = () => element('img[alt]') as HTMLImageElement;
 const progress = () => element('[role="progressbar"]');
 const numbers = (node: HTMLElement) => (node.textContent?.match(/\d+\.\d+|\d+/g) ?? []).map(Number);
 const publish = (data: HostMessage) => {
-  if (data.image && !data.image.startsWith('data:'))
+  if (data.image && !data.image.startsWith('data:')) {
     data = { ...data, image: 'data:image/jpeg;base64,' + btoa(data.image) };
+  }
   if (data.stats && !data.stats.tools) {
     const stats = { ...data.stats };
     data = { ...data, stats };
@@ -86,8 +88,9 @@ const publish = (data: HostMessage) => {
           }
         : {}),
     }));
-    if (stats.tool === undefined && stats.hotend)
+    if (stats.tool === undefined && stats.hotend) {
       stats.tools[0] = { state: 'connected', heater: stats.hotend };
+    }
   }
   flushSync(() => receive(data));
 };
@@ -101,10 +104,195 @@ const setVisible = (shown: boolean) => {
 };
 const selectPrinter = (generation = 1, target = 'Workshop printer') =>
   publish({ type: 'target', generation, target });
+
+test('failed WebRTC playback falls back to snapshots for the same session', async () => {
+  const peer = {
+    close: vi.fn(),
+    addTransceiver: vi.fn(),
+    setRemoteDescription: vi.fn().mockRejectedValue(new Error()),
+  };
+  vi.stubGlobal('RTCPeerConnection', function () {
+    return peer;
+  });
+  selectPrinter();
+  click(button('play'));
+  assert.deepEqual(sent.at(-1), {
+    type: 'activity',
+    active: true,
+    playing: true,
+    mode: 'webrtc',
+    generation: 1,
+  });
+  selectPrinter(2);
+  publish({ type: 'video_offer', generation: 2, sdp: 'v=0\r\n' });
+  await tick();
+  assert.equal(peer.close.mock.calls.length, 1);
+  assert.deepEqual(sent.at(-1), { type: 'video_failed', generation: 2 });
+  publish({ generation: 2, image: 'unannounced snapshot' });
+  assert.equal(image().hasAttribute('src'), false);
+  publish({ type: 'stream_mode', mode: 'snapshots', generation: 2 });
+  publish({ generation: 2, image: 'fallback snapshot' });
+  settleFrame();
+  assert.equal(visible(image()), true);
+});
+
+test('the FPS panel switches streams and keeps printer status', async () => {
+  const answer = { type: 'answer', sdp: 'v=0\r\ns=Browser answer\r\n' };
+  const peer = {
+    close: vi.fn(),
+    addTransceiver: vi.fn(),
+    setRemoteDescription: vi.fn(),
+    createAnswer: vi.fn().mockResolvedValue(answer),
+    setLocalDescription: vi.fn(),
+    iceGatheringState: 'complete',
+    localDescription: answer,
+  };
+  vi.stubGlobal('RTCPeerConnection', function () {
+    return peer;
+  });
+  selectPrinter();
+  click(button('play'));
+  selectPrinter(2);
+  const trigger = field('stream-trigger');
+  const panel = field('stream-panel');
+  const modes = () => Array.from(panel.querySelectorAll('button'));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  click(trigger);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.match(panel.textContent!, /waiting for camera frames/i);
+  assert.equal(modes().length, 0);
+
+  const video = element('video') as HTMLVideoElement;
+  let onVideoFrame: VideoFrameRequestCallback;
+  video.requestVideoFrameCallback = vi.fn((callback) => {
+    onVideoFrame = callback;
+    return 1;
+  });
+  video.cancelVideoFrameCallback = vi.fn();
+  publish({ generation: 2, stats: { state: 'printing' } });
+  publish({ type: 'video_offer', generation: 2, sdp: 'v=0\r\n' });
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(sent.at(-1), { type: 'video_answer', generation: 2, sdp: answer.sdp });
+  Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } });
+  video.currentTime = 1;
+  advance(1000);
+  assert.match(panel.textContent!, /WebRTC video/);
+  assert.match(panel.textContent!, /1920 × 1080/);
+  assert.match(field('camera').textContent!, /— FPS/);
+  flushSync(() => {
+    onVideoFrame(100, { presentationTime: 100, presentedFrames: 1 } as VideoFrameCallbackMetadata);
+    onVideoFrame(500, { presentationTime: 500, presentedFrames: 11 } as VideoFrameCallbackMetadata);
+  });
+  assert.match(field('camera').textContent!, /25\.0 FPS/);
+  assert.doesNotMatch(modes()[0].textContent!, /FPS/);
+  assert.match(modes()[1].textContent!, /~4 FPS/);
+  assert.doesNotMatch(modes()[1].textContent!, /1920 × 1080/);
+
+  click(modes()[1]);
+  assert.deepEqual(sent.at(-1), { type: 'stream_mode', mode: 'snapshots', generation: 2 });
+  publish({
+    type: 'target',
+    generation: 3,
+    target: 'Workshop printer',
+    stream_switch: true,
+    mode: 'snapshots',
+  });
+  assert.equal(peer.close.mock.calls.length, 1);
+  assert.equal(vi.mocked(video.cancelVideoFrameCallback).mock.calls.length, 1);
+  assert.equal(field('stats').dataset.state, 'printing');
+  publish({ generation: 2, image: 'stale frame' });
+  assert.equal(visible(image()), false);
+  publish({ generation: 3, image: 'selected snapshot', fps: 5 });
+  settleFrame();
+  assert.match(panel.textContent!, /JPEG snapshots/);
+  assert.equal(modes()[1].getAttribute('aria-pressed'), 'true');
+  assert.match(field('camera').textContent!, /5.0 FPS/);
+  assert.doesNotMatch(modes()[1].textContent!, /FPS/);
+  assert.match(modes()[0].textContent!, /~25 FPS/);
+  assert.doesNotMatch(modes()[0].textContent!, /1920 × 1080/);
+
+  publish({ generation: 3, failed: true, camera: 'Camera unavailable' });
+  assert.match(panel.textContent!, /Last image retained/);
+  assert.doesNotMatch(modes()[1].textContent!, /FPS/);
+  click(modes()[0]);
+  assert.deepEqual(sent.at(-1), { type: 'stream_mode', mode: 'webrtc', generation: 3 });
+});
+
+test('the FPS panel supports hover and Escape with snapshots only', () => {
+  selectPrinter();
+  click(button('play'));
+  selectPrinter(2);
+  publish({ generation: 2, image: 'stock snapshot', fps: 5 });
+  settleFrame();
+  const indicator = field('stream-indicator');
+  const trigger = field('stream-trigger');
+  const panel = field('stream-panel');
+  flushSync(() => indicator.dispatchEvent(new Event('pointerenter')));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.match(panel.textContent!, /JPEG snapshots/);
+  assert.equal(panel.querySelector('button'), null);
+  flushSync(() => indicator.dispatchEvent(new Event('pointerleave')));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  click(trigger);
+  flushSync(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+});
+
+test('WebRTC resumes a playback pause during resize and falls back when packets stop', async () => {
+  const getStats = vi
+    .fn()
+    .mockResolvedValue(
+      new Map([
+        [
+          'video',
+          { type: 'inbound-rtp', kind: 'video', timestamp: 1000, lastPacketReceivedTimestamp: 995 },
+        ],
+      ]),
+    );
+  const peer = {
+    close: vi.fn(),
+    addTransceiver: vi.fn(),
+    setRemoteDescription: vi.fn(),
+    createAnswer: vi.fn(),
+    setLocalDescription: vi.fn(),
+    getStats,
+  };
+  vi.stubGlobal('RTCPeerConnection', function () {
+    return peer;
+  });
+  selectPrinter();
+  click(button('play'));
+  selectPrinter(2);
+  publish({ type: 'video_offer', generation: 2, sdp: 'v=0\r\n' });
+  await tick();
+  const video = element('video') as HTMLVideoElement;
+  const resume = vi.spyOn(video, 'play').mockResolvedValue();
+  video.srcObject = {} as MediaStream;
+  video.currentTime = 1;
+  advance(1000);
+  window.dispatchEvent(new Event('resize'));
+  await vi.advanceTimersByTimeAsync(3000);
+  assert.equal(resume.mock.calls.length, 1);
+  assert.equal(peer.close.mock.calls.length, 0);
+
+  video.currentTime = 2;
+  advance(1000);
+  assert.equal(field('camera').dataset.state, 'live');
+  getStats.mockResolvedValue(new Map());
+  await vi.advanceTimersByTimeAsync(6000);
+  assert.equal(peer.close.mock.calls.length, 1);
+  assert.deepEqual(
+    sent.filter((message) => message.type === 'video_failed'),
+    [{ type: 'video_failed', generation: 2 }],
+  );
+});
+
 const lastMessage = () => {
   assert.ok(sent.length);
   return sent.at(-1)!;
 };
+const lastActiveHeartbeat = () =>
+  sent.filter((message) => message.type === 'activity' && message.active).at(-1);
 const frames = () => sent.filter((message) => message.type === 'frame');
 const metrics = {
   state: 'printing',
@@ -350,8 +538,12 @@ for (const reset of ['generation', 'target', 'selection', 'hide', 'unsupported']
     publish({ generation: 1, stats: { ...metrics, state: 'paused' } });
     assert.equal(visible(field('status-age')), true);
     let generation = 1;
-    if (reset === 'generation') selectPrinter((generation = 2));
-    if (reset === 'target') selectPrinter(1, 'Another target');
+    if (reset === 'generation') {
+      selectPrinter((generation = 2));
+    }
+    if (reset === 'target') {
+      selectPrinter(1, 'Another target');
+    }
     if (reset === 'selection') {
       publish({ type: 'selection_changed' });
       selectPrinter((generation = 2));
@@ -490,9 +682,15 @@ for (const reset of ['generation', 'target', 'selection', 'hide', 'unsupported']
     advance(3000);
     publish({ generation: 1, stats: null, status_error: 'timeout' });
     assert.equal(visible(field('status-age')), true);
-    if (reset === 'generation') selectPrinter(2);
-    if (reset === 'target') selectPrinter(1, 'Another target');
-    if (reset === 'selection') publish({ type: 'selection_changed' });
+    if (reset === 'generation') {
+      selectPrinter(2);
+    }
+    if (reset === 'target') {
+      selectPrinter(1, 'Another target');
+    }
+    if (reset === 'selection') {
+      publish({ type: 'selection_changed' });
+    }
     if (reset === 'hide') {
       setVisible(false);
       setVisible(true);
@@ -582,7 +780,7 @@ test('print statistics display incoming measurements while the camera is stopped
     swatch,
     'The swatch follows the reported material color',
   );
-  assert.equal(lastMessage().playing, false);
+  assert.equal(lastActiveHeartbeat()?.playing, false);
 });
 
 test('elapsed time shows whole reported seconds without inventing a ticking clock', () => {
@@ -860,8 +1058,12 @@ for (const phase of ['printing', 'unknown', 'finishing'] as const) {
     assert.equal(visible(field('plan-value')), true);
     assert.deepEqual(numbers(field('plan-value')), [35]);
     assert.equal(visible(field('finish-value')), false);
-    if (phase === 'unknown') assert.equal(visible(field('stats-message')), false);
-    if (phase === 'finishing') assert.equal(field('stats-state').textContent, 'Finishing');
+    if (phase === 'unknown') {
+      assert.equal(visible(field('stats-message')), false);
+    }
+    if (phase === 'finishing') {
+      assert.equal(field('stats-state').textContent, 'Finishing');
+    }
     assert.equal(progress().hasAttribute('data-shimmer'), true);
   });
 }
@@ -1070,7 +1272,7 @@ test('light toggles are host-confirmed and work without starting playback', () =
   click(light());
   assert.equal(visible(field('light-error')), false, 'Retry clears the previous action error');
   assert.equal(
-    sent.some((message) => message.type === 'activity' && message.playing),
+    sent.some((message) => message.type === 'activity' && message.active && message.playing),
     false,
   );
 });
@@ -1123,7 +1325,7 @@ test('light-only updates renew light freshness while stopped without renewing st
   assert.equal(light().disabled, false);
   assert.equal(light().getAttribute('aria-checked'), 'true');
   assert.equal(
-    sent.some((message) => message.type === 'activity' && message.playing),
+    sent.some((message) => message.type === 'activity' && message.active && message.playing),
     false,
   );
 });
@@ -1177,8 +1379,9 @@ for (const outcome of ['load', 'error'] as const) {
     settleFrame(outcome);
     assert.deepEqual(frames(), [{ type: 'frame', generation: 1 }]);
     assert.equal(visible(image()), outcome === 'load');
-    if (outcome === 'error')
+    if (outcome === 'error') {
       assert.ok(field('camera').textContent?.trim(), 'A failed image has an explanation');
+    }
     publish({ generation: 1, image: 'frame-two' });
     settleFrame();
     assert.equal(visible(image()), true, 'The feed recovers with the next frame');
@@ -1206,11 +1409,21 @@ for (const action of ['error', 'stop', 'hide', 'generation', 'unmount'] as const
     start();
     publish({ generation: 1, image: 'pending' });
     assert.equal(activeURLs.size, 1);
-    if (action === 'error') settleFrame('error');
-    if (action === 'stop') click(button('stop'));
-    if (action === 'hide') setVisible(false);
-    if (action === 'generation') selectPrinter(2);
-    if (action === 'unmount') await unmount(app);
+    if (action === 'error') {
+      settleFrame('error');
+    }
+    if (action === 'stop') {
+      click(button('stop'));
+    }
+    if (action === 'hide') {
+      setVisible(false);
+    }
+    if (action === 'generation') {
+      selectPrinter(2);
+    }
+    if (action === 'unmount') {
+      await unmount(app);
+    }
     assert.equal(activeURLs.size, 0);
     assert.equal(vi.mocked(URL.revokeObjectURL).mock.calls.length, 1);
   });
@@ -1239,12 +1452,16 @@ test('repeated playback and visibility cycles leave no frame URLs outstanding', 
     click(button('play'));
     selectPrinter(++generation);
     publish({ generation, image: 'frame' });
-    if (cycle % 2 === 0) settleFrame();
+    if (cycle % 2 === 0) {
+      settleFrame();
+    }
     if (cycle % 3 === 0) {
       setVisible(false);
       setVisible(true);
       selectPrinter(++generation);
-    } else click(button('stop'));
+    } else {
+      click(button('stop'));
+    }
     assert.equal(activeURLs.size, 0);
     assert.equal(visible(button('play')), true);
   }
@@ -1297,7 +1514,7 @@ test('Stop removes the current frame and late images cannot restart playback', (
   publish({ generation: 1, image: 'frame' });
   settleFrame();
   click(button('stop'));
-  assert.equal(lastMessage().playing, false);
+  assert.equal(lastActiveHeartbeat()?.playing, false);
   assert.equal(visible(image()), false);
   assert.equal(visible(button('play')), true);
   publish({ generation: 1, image: 'late' });
@@ -1380,7 +1597,7 @@ test('window focus does not control playback, but a stale image is no longer pre
   settleFrame();
   window.dispatchEvent(new Event('blur'));
   advance(1000);
-  assert.equal(lastMessage().playing, true);
+  assert.equal(lastActiveHeartbeat()?.playing, true);
   assert.equal(visible(image()), true);
   advance(6000);
   assert.equal(visible(image()), true, 'A stalled feed retains its last frame');
@@ -1391,7 +1608,7 @@ test('window focus does not control playback, but a stale image is no longer pre
 test('selection changes stop playback, explain unavailable targets, and allow later recovery', () => {
   start();
   publish({ type: 'selection_changed' });
-  assert.equal(lastMessage().playing, false);
+  assert.equal(lastActiveHeartbeat()?.playing, false);
   assert.equal(button('play').disabled, true);
   for (const supported of [false, true]) {
     const reason = supported
@@ -1415,7 +1632,7 @@ test('selection changes stop playback, explain unavailable targets, and allow la
   assert.equal(button('play').disabled, false);
   assert.equal(visible(button('play')), true);
   click(button('play'));
-  assert.equal(lastMessage().playing, true);
+  assert.equal(lastActiveHeartbeat()?.playing, true);
   publish({ generation: 2, light: false });
   assert.equal(light().disabled, false);
   publish({ error: 'Temporary connection failure' });

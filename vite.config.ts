@@ -19,8 +19,9 @@ export default defineConfig({
           files.length !== 2 ||
           !style ||
           style.type !== 'asset'
-        )
+        ) {
           throw new Error('The camera must build to one script and one stylesheet.');
+        }
         const template = readFileSync('src/camera.html', 'utf8');
         // Hash exactly the escaped bytes placed between the script tags.
         const code = script.code.replaceAll('</script', '<\\/script');
@@ -29,7 +30,9 @@ export default defineConfig({
           .replace('__CAMERA_SCRIPT_HASH__', () => hash)
           .replace('<!-- CAMERA_STYLE -->', () => `<style>${style.source}</style>`)
           .replace('<!-- CAMERA_SCRIPT -->', () => `<script>${code}</script>`);
-        for (const name of Object.keys(bundle)) delete bundle[name];
+        for (const name of Object.keys(bundle)) {
+          delete bundle[name];
+        }
         this.emitFile({ type: 'asset', fileName: 'camera.html', source: page });
       },
     },

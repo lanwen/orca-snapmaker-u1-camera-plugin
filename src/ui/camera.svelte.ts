@@ -1,9 +1,10 @@
-import type { HostMessage, OrcaBridge, PrintStats, StatusDelivery } from './types';
-
-type StreamState =
-  | 'live' // Fresh images are arriving; show FPS with a blue dot.
-  | 'waiting' // Connecting or interrupted for at most five seconds; show an orange counter.
-  | 'error'; // Interrupted for more than five seconds; show the reason with a red outline.
+import { SnapshotPlayback } from './playback/snapshots.svelte';
+import { StreamMode } from './playback/mode';
+import { PlaybackState } from './playback/strategy';
+import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
+import { WebRTCPlayback } from './playback/webrtc.svelte';
+import { StatusDelivery, StreamState } from './types';
+import type { HostMessage, OrcaBridge, PrintStats } from './types';
 
 function statusGuidance(category: string | undefined): string {
   switch (category) {
@@ -24,8 +25,8 @@ export class Camera {
   targetUnavailable = $state(false);
   target = $state('Selected printer');
   warning = $state('Set the printer address in plugin Config.');
-  imageVisible = $state(false);
-  fps = $state(0);
+  videoAvailable = $state(false);
+  private mode = $state<StreamMode>(StreamMode.Snapshots);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
   issue = $state('');
@@ -33,17 +34,25 @@ export class Camera {
   lightError = $state('');
   statusError = $state('');
   private noticeAt: number | null = null;
-  seconds = $derived(this.issueAt === null ? 0 : Math.floor((this.now - this.issueAt) / 1000));
-  streamState: StreamState = $derived(
-    this.issueAt === null ? 'live' : this.seconds > 5 ? 'error' : 'waiting',
-  );
-  status = $derived(
-    this.issueAt === null
-      ? this.fps.toFixed(1) + ' FPS'
-      : this.seconds > 5
-        ? this.issue + ' · ' + this.seconds + 's'
-        : (this.imageVisible ? '' : 'Connecting · ') + this.seconds + 's',
-  );
+  streamStatus = $derived.by<{ state: StreamState; text: string }>(() => {
+    if (this.issueAt === null) {
+      const { fps } = this.playback;
+      const text = fps === null ? '— FPS' : fps.toFixed(1) + ' FPS';
+      return { state: StreamState.Live, text };
+    }
+    const elapsed = Math.floor((this.now - this.issueAt) / 1000);
+    const seconds = `${elapsed}s`;
+    if (elapsed > 5) {
+      return { state: StreamState.Error, text: `${this.issue} · ${seconds}` };
+    }
+    return {
+      state: StreamState.Waiting,
+      text:
+        this.selectedMode === StreamMode.Snapshots && this.streamVisible
+          ? seconds
+          : `Connecting · ${seconds}`,
+    };
+  });
   light = $state<boolean | null>(null);
   lightDisabled = $state(true);
   private lightAt: number | null = null;
@@ -52,26 +61,51 @@ export class Camera {
   statusInterruptedAt = $state<number | null>(null);
   pauseObservedAt = $state<number | null>(null);
   private active = $state(false);
-  statusDelivery: StatusDelivery | null = $derived(
-    !this.active || this.targetUnavailable
-      ? null
-      : this.stats && this.stats.state !== 'unavailable'
-        ? 'fresh'
-        : this.stats?.state === 'unavailable' ||
-            this.statusError ||
-            this.statusInterruptedAt !== null
-          ? 'retrying'
-          : 'waiting',
-  );
+  statusDelivery = $derived.by<StatusDelivery | null>(() => {
+    if (!this.active || this.targetUnavailable) {
+      return null;
+    }
+    if (this.stats && this.stats.state !== 'unavailable') {
+      return StatusDelivery.Fresh;
+    }
+    if (
+      this.stats?.state === 'unavailable' ||
+      this.statusError ||
+      this.statusInterruptedAt !== null
+    ) {
+      return StatusDelivery.Retrying;
+    }
+    return StatusDelivery.Waiting;
+  });
   private pendingNotice = '';
   private generation = -1;
-  private lastFrame = 0;
-  private frameURL: string | null = null;
+  private readonly strategies = {
+    [StreamMode.Snapshots]: new SnapshotPlayback(),
+    [StreamMode.WebRTC]: new WebRTCPlayback(),
+  } satisfies Record<StreamMode, PlaybackStrategy>;
 
   constructor(
     private bridge: OrcaBridge,
-    private image: HTMLImageElement,
-  ) {}
+    viewport: HTMLElement,
+  ) {
+    viewport.append(...Object.values(this.strategies).map((strategy) => strategy.element));
+  }
+
+  private get playback() {
+    return this.strategies[this.selectedMode];
+  }
+
+  get selectedMode() {
+    return this.mode;
+  }
+
+  get streamVisible() {
+    return this.playback.visible;
+  }
+
+  get dimensions() {
+    return this.playback.dimensions;
+  }
 
   private setStats(stats: PrintStats | null = null, unavailable = false) {
     const at = Date.now();
@@ -82,22 +116,30 @@ export class Camera {
       at >= this.statsAt &&
       at - this.statsAt < 10000;
     if (stats && stats.state !== 'unavailable') {
-      this.pauseObservedAt =
-        stats.state === 'paused' && continuous
-          ? previous.state === 'paused'
-            ? this.pauseObservedAt
-            : ['printing', 'preparing'].includes(previous.state)
-              ? at
-              : null
-          : null;
+      if (stats.state !== 'paused' || !continuous) {
+        this.pauseObservedAt = null;
+      } else {
+        switch (previous.state) {
+          case 'paused':
+            break;
+          case 'printing':
+          case 'preparing':
+            this.pauseObservedAt = at;
+            break;
+          default:
+            this.pauseObservedAt = null;
+        }
+      }
       this.statusInterruptedAt = null;
       this.statsAt = at;
     } else {
       this.pauseObservedAt = null;
-      if (unavailable)
+      if (unavailable) {
         this.statusInterruptedAt ??=
           previous && previous.state !== 'unavailable' ? Math.min(at, this.statsAt + 10000) : at;
-      else this.statusInterruptedAt = null;
+      } else {
+        this.statusInterruptedAt = null;
+      }
       this.statsAt = 0;
     }
     this.stats = stats ?? (unavailable ? { state: 'unavailable' } : null);
@@ -114,37 +156,76 @@ export class Camera {
     this.noticeAt = null;
   }
 
-  private releaseFrame() {
-    this.image.onload = this.image.onerror = null;
-    if (this.frameURL !== null) URL.revokeObjectURL(this.frameURL);
-    this.frameURL = null;
+  private selectPlayback(mode: StreamMode, restart = false) {
+    if (restart || this.selectedMode !== mode) {
+      this.playback.reset();
+      this.mode = mode;
+    }
   }
 
-  private clearImage() {
-    this.releaseFrame();
-    this.imageVisible = false;
-    this.image.removeAttribute('src');
+  private requestSnapshotFallback() {
+    this.playback.reset();
+    this.interrupt('Camera not updating');
+    this.bridge.postMessage({ type: 'video_failed', generation: this.generation });
+  }
+
+  private updatePlayback(update: PlaybackUpdate) {
+    switch (update.state) {
+      case PlaybackState.Live:
+        this.now = update.at;
+        this.issueAt = null;
+        this.issue = '';
+        return;
+      case PlaybackState.Interrupted:
+        if (update.since === undefined) {
+          this.interrupt(update.message);
+        } else {
+          this.issueAt ??= update.since;
+          this.issue ||= update.message;
+        }
+        return;
+      case PlaybackState.Failed:
+        this.requestSnapshotFallback();
+        return;
+      default:
+        throw new Error(`Unexpected playback update ${update satisfies never}`);
+    }
   }
 
   stop = () => {
     this.playing = false;
-    this.clearImage();
+    this.selectPlayback(StreamMode.Snapshots, true);
+    this.videoAvailable = false;
     this.issueAt = null;
     this.issue = '';
-    this.fps = 0;
   };
 
   play = () => {
-    if (document.hidden || !this.supported) return;
+    if (document.hidden || !this.supported) {
+      return;
+    }
     this.playing = true;
+    this.selectPlayback(
+      this.strategies[StreamMode.WebRTC].supported ? StreamMode.WebRTC : StreamMode.Snapshots,
+    );
     this.notice = '';
     this.noticeAt = null;
     this.pendingNotice = '';
-    this.lastFrame = Date.now();
     this.issueAt = this.now = Date.now();
     this.issue = 'Camera not responding';
     this.tick();
   };
+
+  switchStream(mode: StreamMode) {
+    if (!this.playing || !this.videoAvailable || mode === this.selectedMode || document.hidden) {
+      return;
+    }
+    this.bridge.postMessage({
+      type: 'stream_mode',
+      generation: this.generation,
+      mode,
+    });
+  }
 
   setLight = (enabled: boolean) => {
     if (this.active && !document.hidden && !this.lightDisabled && this.light !== null) {
@@ -161,27 +242,35 @@ export class Camera {
 
   tick = () => {
     this.now = Date.now();
-    if (this.noticeAt !== null && this.now - this.noticeAt > 5000) this.notice = this.pendingNotice;
-    if (this.stats && this.stats.state !== 'unavailable' && this.now - this.statsAt >= 10000)
+    if (this.noticeAt !== null && this.now - this.noticeAt > 5000) {
+      this.notice = this.pendingNotice;
+    }
+    if (this.stats && this.stats.state !== 'unavailable' && this.now - this.statsAt >= 10000) {
       this.setStats(null, true);
+    }
     if (this.lightAt !== null && this.now - this.lightAt >= 10000) {
       this.light = null;
       this.lightDisabled = true;
       this.lightAt = null;
     }
     if (document.hidden) {
-      if (this.active) this.hide();
+      if (this.active) {
+        this.hide();
+      }
       return;
     }
     this.active = true;
-    if (this.playing && this.imageVisible && this.now - this.lastFrame > 1000) {
-      this.issueAt ??= this.lastFrame;
-      if (!this.issue) this.issue = 'Camera not updating';
+    const sample = this.playback.sample(this.now);
+    if (sample) {
+      this.updatePlayback(sample);
     }
     this.bridge.postMessage({
       type: 'activity',
       active: true,
       playing: this.playing,
+      ...(this.playing && this.strategies[StreamMode.WebRTC].supported
+        ? { mode: this.selectedMode }
+        : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
     });
   };
@@ -200,7 +289,9 @@ export class Camera {
   };
 
   private receive = (data: HostMessage) => {
-    if (!this.active || document.hidden) return;
+    if (!this.active || document.hidden) {
+      return;
+    }
     if (data.type === 'selection_changed') {
       this.generation = -1;
       this.resetStatus();
@@ -213,9 +304,14 @@ export class Camera {
       return;
     }
     if (data.type === 'target' && data.generation !== undefined && data.target !== undefined) {
-      if (this.generation >= 0 && data.generation < this.generation) return;
+      if (this.generation >= 0 && data.generation < this.generation) {
+        return;
+      }
       const changed = this.generation !== data.generation || this.target !== data.target;
-      if (changed) this.resetStatus();
+      if (changed && !data.stream_switch) {
+        this.resetStatus();
+        this.videoAvailable = false;
+      }
       this.supported = true;
       if (this.targetUnavailable) {
         this.warning = '';
@@ -224,17 +320,18 @@ export class Camera {
       }
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
-        this.clearImage();
-        this.lastFrame = this.now = Date.now();
-        this.issueAt = this.playing ? this.lastFrame : null;
+        this.selectPlayback(data.mode ?? this.selectedMode, true);
+        this.now = Date.now();
+        this.issueAt = this.playing ? this.now : null;
         this.issue = this.playing ? 'Camera not responding' : '';
-        this.fps = 0;
       }
       this.generation = data.generation;
       this.target = data.target;
       return;
     }
-    if (data.generation !== undefined && data.generation !== this.generation) return;
+    if (data.generation !== undefined && data.generation !== this.generation) {
+      return;
+    }
     if (data.error) {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
@@ -250,15 +347,18 @@ export class Camera {
       }
       this.lightDisabled = true;
       if (!this.targetUnavailable) {
-        if (this.playing) this.interrupt(data.error);
-        else {
+        if (this.playing) {
+          this.interrupt(data.error);
+        } else {
           this.noticeAt ??= Date.now();
           this.pendingNotice = data.error;
         }
       }
       return;
     }
-    if ('light_error' in data) this.lightError = data.light_error ?? '';
+    if ('light_error' in data) {
+      this.lightError = data.light_error ?? '';
+    }
     if ('light' in data) {
       this.light = data.light ?? null;
       this.lightDisabled = this.light === null;
@@ -279,59 +379,33 @@ export class Camera {
       }
     }
     if (data.failed && data.camera) {
-      if (this.playing) this.interrupt(data.camera);
-      else {
+      if (this.playing) {
+        this.interrupt(data.camera);
+      } else {
         this.noticeAt ??= Date.now();
         this.pendingNotice = data.camera.replace(/\.$/, '');
       }
     }
-    if (!this.playing) return;
-    if (data.image) {
-      const { generation: frameGeneration, fps = 0, frozen } = data;
-      const acknowledge = () => {
-        if (this.active && this.playing && this.generation === frameGeneration)
-          this.bridge.postMessage({ type: 'frame', generation: frameGeneration });
-      };
-      this.releaseFrame();
-      let url: string;
-      try {
-        const prefix = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(data.image);
-        if (!prefix) throw new Error('Invalid camera image');
-        const bytes = Uint8Array.from(atob(data.image.slice(prefix[0].length)), (c) =>
-          c.charCodeAt(0),
-        );
-        url = URL.createObjectURL(new Blob([bytes], { type: prefix[1] }));
-      } catch {
-        this.clearImage();
-        this.interrupt('Could not display camera image');
-        acknowledge();
-        return;
-      }
-      this.frameURL = url;
-      // Revocable URLs keep WebKit from retaining each frame's encoded data URL.
-      this.image.onload = () => {
-        if (this.frameURL !== url) return;
-        if (this.active && this.playing && this.generation === frameGeneration) {
-          this.lastFrame = Date.now();
-          this.imageVisible = true;
-          this.now = Date.now();
-          this.fps = fps;
-          if (frozen) this.interrupt('Camera not updating');
-          else {
-            this.issueAt = null;
-            this.issue = '';
-          }
-        }
-        this.releaseFrame();
-        acknowledge();
-      };
-      this.image.onerror = () => {
-        if (this.frameURL !== url) return;
-        this.clearImage();
-        this.interrupt('Could not display camera image');
-        acknowledge();
-      };
-      this.image.src = url;
+    const { generation, type, mode, sdp, image, fps, frozen } = data;
+    if (!this.playing || generation === undefined) {
+      return;
+    }
+    if (type === 'stream_mode' && mode) {
+      this.selectPlayback(mode);
+      return;
+    }
+    if (this.selectedMode === StreamMode.WebRTC && type === 'video_offer' && sdp) {
+      this.videoAvailable = true;
+      void this.strategies[StreamMode.WebRTC].connect(
+        sdp,
+        (sdp) => this.bridge.postMessage({ type: 'video_answer', generation, sdp }),
+        () => this.requestSnapshotFallback(),
+      );
+    } else if (this.selectedMode === StreamMode.Snapshots && image) {
+      this.strategies[StreamMode.Snapshots].show({ image, fps, frozen }, (update) => {
+        this.updatePlayback(update);
+        this.bridge.postMessage({ type: 'frame', generation });
+      });
     }
   };
 
@@ -353,7 +427,6 @@ export class Camera {
       window.removeEventListener('pagehide', this.hide);
       window.removeEventListener('error', error);
       this.hide();
-      this.image.onload = this.image.onerror = null;
     };
   }
 }

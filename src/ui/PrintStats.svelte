@@ -16,7 +16,9 @@
     (number(fan?.speed) && fan.speed <= 1) || (number(fan?.rpm) && Math.round(fan.rpm) > 0);
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
   function duration(value: unknown, estimate = false) {
-    if (!number(value)) return '—';
+    if (!number(value)) {
+      return '—';
+    }
     const minutes = estimate ? Math.ceil(value / 60) : Math.floor(value / 60);
     return value === 0
       ? '0m'
@@ -25,7 +27,9 @@
         : (minutes >= 60 ? Math.floor(minutes / 60) + 'h ' : '') + (minutes % 60) + 'm';
   }
   function elapsedClock(value: unknown) {
-    if (!number(value)) return '—';
+    if (!number(value)) {
+      return '—';
+    }
     const seconds = Math.floor(value);
     const minutes = Math.floor(seconds / 60);
     const pad = (part: number) => String(part).padStart(2, '0');
@@ -40,7 +44,9 @@
     let identity: unknown;
     let samples: { at: number; temperature: number }[] = [];
     return (value: Heater = {}, at: number, tool?: number) => {
-      if (identity !== tool) samples = [];
+      if (identity !== tool) {
+        samples = [];
+      }
       identity = tool;
       if (value.target !== 0 || !number(value.temperature)) {
         samples = [];
@@ -48,9 +54,13 @@
       }
       const previous = samples.at(-1);
       // Missing status breaks the observation window; silence is not stability.
-      if (previous && (at - previous.at > 10000 || at < previous.at)) samples = [];
+      if (previous && (at - previous.at > 10000 || at < previous.at)) {
+        samples = [];
+      }
       samples.push({ at, temperature: value.temperature });
-      while (samples.length > 1 && samples[1].at <= at - 60000) samples.shift();
+      while (samples.length > 1 && samples[1].at <= at - 60000) {
+        samples.shift();
+      }
       const temperatures = samples.map((sample) => sample.temperature);
       return (
         at - samples[0].at >= 60000 && Math.max(...temperatures) - Math.min(...temperatures) <= 1
