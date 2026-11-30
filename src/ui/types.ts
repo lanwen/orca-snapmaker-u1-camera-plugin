@@ -33,6 +33,10 @@ export interface Toolhead {
   material_subtype?: string | null;
   material_profile?: string | null;
   filament_present?: boolean | null;
+  filament_stage?:
+    | 'preloaded' // The feeder has filament waiting to be loaded into the toolhead.
+    | 'loaded' // The feeder confirms loading into the toolhead.
+    | null;
   color?: string | null;
   nozzle_diameter?: number | null;
   heater?: Heater;

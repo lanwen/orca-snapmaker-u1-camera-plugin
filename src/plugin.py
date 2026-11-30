@@ -146,15 +146,27 @@ def print_metrics(status, metadata=None, *, slice_source=None):
                       "parked" if physical == "PARKED" else
                       "unknown" if physical is not None else
                       "connected" if tool == index else "unknown")
-        present = filament("filament_exist", tool)
+        feeder = status.get("filament_feed left" if tool < 2 else "filament_feed right") or {}
+        channel = feeder.get("extruder%d" % tool)
+        channel = channel if isinstance(channel, dict) and channel.get("module_exist") is True else {}
+        detected = channel.get("filament_detected")
+        present = detected if type(detected) is bool else filament("filament_exist", tool)
+        stage = None
+        if detected is True:
+            state_name = channel.get("channel_state")
+            stage = "preloaded" if state_name == "preload_finish" else "loaded" if state_name == "load_finish" else None
+        material = filament_text(filament("filament_type", tool))
         color = filament("filament_color_rgba", tool) if present is not False else None
         color = "#" + color[:6] if isinstance(color, str) and re.fullmatch(r"[0-9a-fA-F]{8}", color) else None
+        if material is None and color and color.upper() == "#FFFFFF":
+            color = None
         tools.append({"state": head_state,
-                      "material": filament_text(filament("filament_type", tool)),
+                      "material": material,
                       "material_vendor": filament_text(filament("filament_vendor", tool)),
                       "material_subtype": filament_text(filament("filament_sub_type", tool)),
                       "material_profile": filament_profile(slice_metadata, mapping, tool),
                       "filament_present": present if type(present) is bool else None,
+                      "filament_stage": stage,
                       "color": color, "nozzle_diameter": nonnegative(head.get("nozzle_diameter")) or None,
                       "heater": {key: nonnegative(head.get(key)) for key in ("temperature", "target")}})
     connected = [tool for tool, head in enumerate(tools) if head["state"] == "connected"]
@@ -238,6 +250,8 @@ class Printer:
                                          ObjectQuery("print_task_config", ("filament_type", "filament_color_rgba",
                                                                           "filament_vendor", "filament_sub_type",
                                                                           "extruder_map_table", "filament_exist")),
+                                         ObjectQuery("filament_feed left", ("extruder0", "extruder1")),
+                                         ObjectQuery("filament_feed right", ("extruder2", "extruder3")),
                                          ObjectQuery("heater_bed", ("temperature", "target")),
                                          ObjectQuery("temperature_sensor cavity", ("temperature",)),
                                          ObjectQuery("purifier", ("power_detected", "exhaust_fan", "inner_fan", "inner_fan_rpm")),

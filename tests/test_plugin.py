@@ -852,6 +852,34 @@ class TestClient:
         assert all((tool['state'] == 'unavailable' for tool in empty['tools']))
         assert plugin.print_metrics({}, {'layer_height': -1})['layer_height'] is None
 
+    def test_feeder_status_distinguishes_preloaded_filament_from_loaded_filament(self):
+        printer = plugin.Printer("http://printer.local")
+        status = {"toolhead": {"extruder": "extruder2"},
+                  "extruder": {"state": "PARKED"},
+                  "extruder2": {"state": "ACTIVATE"},
+                  "print_task_config": {"filament_exist": [True, True, True],
+                                        "filament_type": ["NONE", "PLA", "PLA"],
+                                        "filament_color_rgba": ["FFFFFFFF", "FFFFFFFF", "E0E0E0FF"]},
+                  "filament_feed left": {"extruder0": {"module_exist": True, "filament_detected": True,
+                                                       "channel_state": "preload_finish",
+                                                       "channel_action_state": "load_finish"},
+                                         "extruder1": {"module_exist": True, "filament_detected": True,
+                                                       "channel_state": "load_finish"}},
+                  "filament_feed right": {"extruder2": {"module_exist": True, "filament_detected": True,
+                                                        "channel_state": "load_finish"}}}
+        printer.http.query_objects = Mock(return_value=status)
+
+        stats = printer.status()['stats']
+        first, second, third, _ = stats['tools']
+        assert stats['tool'] == 2
+        assert first['filament_present'] is True
+        assert first['filament_stage'] == 'preloaded'
+        assert first['color'] is None
+        assert second['filament_stage'] == third['filament_stage'] == 'loaded'
+        assert second['color'] == '#' + status['print_task_config']['filament_color_rgba'][1][:6]
+        assert {'filament_feed left', 'filament_feed right'} <= {
+            query.name for query in printer.http.query_objects.call_args.args}
+
     def test_filament_details_follow_physical_tool_and_sliced_mapping(self):
         status = {"toolhead": {"extruder": "extruder2"},
                   "print_task_config": {"filament_type": ["PLA", "PLA", "PETG"],
