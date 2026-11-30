@@ -48,6 +48,7 @@ class Endpoint(BaseHTTPRequestHandler):
     payloads = []
     status_code = 200
     status_body = None
+    webcams = []
 
     def do_GET(self):
         self.requests.append((self.path, self.headers.get("X-Api-Key")))
@@ -61,6 +62,8 @@ class Endpoint(BaseHTTPRequestHandler):
             self.wfile.write(b"\xff\xd8test-jpeg")
         elif self.path == "/large":
             self.wfile.write(b"123456")
+        elif self.path == "/server/webcams/list":
+            self.wfile.write(json.dumps({"result": {"webcams": self.webcams}}).encode())
         elif self.path.startswith("/printer/objects/query?") and self.status_body is not None:
             self.wfile.write(self.status_body)
         elif self.path.startswith("/printer/objects/query?"):
@@ -77,6 +80,11 @@ class Endpoint(BaseHTTPRequestHandler):
         self.requests.append((self.path, self.headers.get("X-Api-Key"), self.headers.get("Content-Type")))
         self.send_response(200)
         self.end_headers()
+        if self.path == "/webcam/webrtc":
+            result = ({"type": "offer", "id": "session", "sdp": "v=0\r\n"}
+                      if payload["type"] == "request" else {"type": "ok"})
+            self.wfile.write(json.dumps(result).encode())
+            return
         self.wfile.write(json.dumps({"result": payload}).encode())
 
     def log_message(self, *args):
@@ -322,6 +330,31 @@ class TestClient:
         printer.snapshot()
         assert Endpoint.requests[-1][0] != first_request, 'Repeated snapshots must bypass the HTTP cache'
         assert Endpoint.requests[-1][1] == 'secret'
+
+    @pytest.mark.parametrize("service,path,enabled,available", [
+        ("webrtc-camerastreamer", "/webcam/webrtc", True, True),
+        ("webrtc-camerastreamer", "/webcam/webrtc", False, False),
+        ("webrtc-camerastreamer", "http://other.local/webcam/webrtc", True, False),
+        ("mjpegstreamer-adaptive", "/webcam/webrtc", True, False),
+    ])
+    def test_internal_video_signaling_uses_only_the_advertised_printer_endpoint(
+            self, http_endpoint, service, path, enabled, available):
+        listing = [{"name": "case", "service": service, "stream_url": path, "enabled": enabled}]
+        client = plugin.HttpClient(http_endpoint, "printer-key")
+        with patch.object(Endpoint, "webcams", listing):
+            offer = client.camera_video_offer()
+        assert Endpoint.requests[0] == ("/server/webcams/list", "printer-key")
+        if not available:
+            assert offer is None
+            assert len(Endpoint.requests) == 1
+            return
+        answer = "v=0\r\na=candidate:1"
+        client.camera_video_answer(offer["id"], answer)
+        assert Endpoint.requests[1:] == [("/webcam/webrtc", "printer-key", "application/json")] * 2
+        assert Endpoint.payloads[-2:] == [
+            {"type": "request", "keepAlive": True},
+            {"type": "answer", "id": offer["id"], "sdp": answer},
+        ]
 
     def test_fps_counts_new_images_instead_of_downloads(self, http_endpoint):
         printer = plugin.Printer(http_endpoint)
@@ -2048,6 +2081,22 @@ class TestHeartbeat:
         state.activity()
         state.monitor.update(state.monitor.target, playing=False)
         assert len(state.targets) == 1
+
+    def test_stream_switch_restarts_playback_and_rejects_old_page_messages(self, heartbeat_page):
+        state = heartbeat_page
+        state.activity()
+        state.activity(playing=True)
+        generation = state.monitor.generation
+        activity = {"type": "activity", "active": True, "playing": True}
+        state.page.on_message(dict(activity, generation=generation, video="webrtc"))
+        assert state.targets[-1]["stream_switch"] == "webrtc"
+        assert state.monitor.video_requested
+        assert state.monitor.generation > generation
+        state.page.on_message(dict(activity, generation=generation, video="snapshots"))
+        assert state.targets[-1]["stream_switch"] == "webrtc"
+        state.page.on_message(dict(activity, generation=state.monitor.generation, video="snapshots"))
+        assert state.targets[-1]["stream_switch"] == "snapshots"
+        assert not state.monitor.video_requested
 
     @pytest.mark.parametrize("kind", ["activity", "light"])
     def test_selection_at_atomic_application_boundary_cannot_restore_or_command_the_old_target(self, heartbeat_page, kind):

@@ -53,7 +53,11 @@ class DevTools:
             time.sleep(.05)
         raise RuntimeError("Preview did not become ready: " + expression)
 
-    def screenshot(self, path):
+    def screenshot(self, path, full=False):
+        if full:
+            data = self.call("Page.captureScreenshot", {"format": "png"})["data"]
+            Path(path).write_bytes(base64.b64decode(data))
+            return
         clip = self.evaluate("""(() => {
           const stats = document.querySelector('#stats');
           const r = (stats.getClientRects().length ? stats : document.querySelector('.viewer')).getBoundingClientRect();
@@ -455,15 +459,31 @@ def review(directory, output, states, widths, gifs=False):
                                                                "deviceScaleFactor": 1, "mobile": False})
             rows = []
             for state in states:
+                camera_preview = state in {"camera-webrtc", "camera-snapshots"}
                 client.evaluate("""(async () => {
                   window.previewDriver.selectState(%s);
                   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 })()""" % json.dumps(state))
-                if state not in {"connecting", "printer-unavailable", "permission-denied", "config-missing"}:
+                if state == "camera-webrtc":
+                    client.wait_for("document.querySelector('video.video-visible')?.currentTime > 0 && /[0-9]+[.][0-9] FPS/.test(document.querySelector('#camera').textContent)")
+                elif state not in {"connecting", "printer-unavailable", "permission-denied", "config-missing"}:
                     client.wait_for("""(() => {
                       const image = document.querySelector('#image');
                       return !image.hidden && image.complete && image.naturalWidth > 0;
                     })()""")
+                if camera_preview:
+                    client.wait_for("getComputedStyle(document.querySelector('#stream-panel')).opacity === '1'")
+                    panel = client.evaluate("""(() => {
+                      const card = document.querySelector('#stream-panel');
+                      const rect = card.getBoundingClientRect();
+                      const fps = document.querySelector('#camera').getBoundingClientRect();
+                      return {mode: card.querySelector('button[aria-pressed=true]')?.getAttribute('aria-label'),
+                        fits: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth &&
+                          rect.left <= fps.left && rect.right >= fps.right && rect.bottom === fps.bottom};
+                    })()""")
+                    mode = "WebRTC video" if state == "camera-webrtc" else "JPEG snapshots"
+                    if panel.get("mode") != mode or not panel["fits"]:
+                        errors.append(f"{state} at {width}px: Stream card does not contain the FPS and selected mode")
                 if state == "printing":
                     for check in (check_toolheads, check_hover_escape, check_tooltip_hover, check_stats_hover, check_fan_hover):
                         try:
@@ -628,7 +648,7 @@ def review(directory, output, states, widths, gifs=False):
                     (output / row["profile"]).write_bytes(base64.b64decode(data))
                     client.evaluate(f"{tab}.blur()")
                     client.evaluate("new Promise(resolve => setTimeout(resolve, 280))")
-                client.screenshot(output / row["screenshot"])
+                client.screenshot(output / row["screenshot"], full=camera_preview)
                 row["header"] = f"{state}-{width}-header.png"
                 clip = client.evaluate("(() => { const r=document.querySelector('header').getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}; })()")
                 data = client.call("Page.captureScreenshot", {"format":"png", "clip":clip})["data"]

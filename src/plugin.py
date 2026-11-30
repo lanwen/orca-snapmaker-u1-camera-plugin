@@ -207,6 +207,12 @@ class Printer:
     def start_monitor(self):
         self.http.start_monitor()
 
+    def video_offer(self):
+        return self.http.camera_video_offer()
+
+    def video_answer(self, session, sdp):
+        self.http.camera_video_answer(session, sdp)
+
     def snapshot(self):
         snapshot = self.http.camera_snapshot()
         data = snapshot.data
@@ -323,22 +329,26 @@ class Monitor:
         self.light = None
         self.playing = False
         self.frame_ready = True
+        self.video_requested = False
+        self.video_answer = None
         self.closed = False
         self.client = None
         self.thread = threading.Thread(target=self.run, name="U1 camera", daemon=True)
         self.thread.start()
 
-    def _update(self, target, enabled=None, playing=None, invalidate=False):
+    def _update(self, target, enabled=None, playing=None, invalidate=False, stream_switch=None):
         if self.closed:
             return self.generation
         target_changed = (invalidate or target != self.target
                           or bool(target) and time.monotonic() >= self.expires)
         playback_changed = type(playing) is bool and playing != self.playing
-        if target_changed or playback_changed:
+        if target_changed or playback_changed or stream_switch:
             if self.client is not None:
                 self.close_client(self.client)
             self.generation += 1
             self.frame_ready = True
+            self.video_requested = stream_switch == "webrtc"
+            self.video_answer = None
         if target_changed:
             self.light = None
         self.target = target
@@ -350,8 +360,11 @@ class Monitor:
         if type(enabled) is bool and target:
             self.light = enabled
         # Announce the generation before the worker can publish a frame for it.
-        if target and (target_changed or playback_changed):
-            self.publish({"type": "target", "target": target[0], "generation": self.generation})
+        if target and (target_changed or playback_changed or stream_switch):
+            message = {"type": "target", "target": target[0], "generation": self.generation}
+            if stream_switch:
+                message["stream_switch"] = stream_switch
+            self.publish(message)
         self.condition.notify()
         return self.generation
 
@@ -384,10 +397,16 @@ class Monitor:
             return SessionToken(self, self.generation, None,
                                 token.kind if token else "activity", False, 0)
 
-    def apply(self, token, target, enabled=None, playing=None):
+    def apply(self, token, target, enabled=None, playing=None, video=None):
         with self.condition:
             if not self._matches(token):
                 return False
+            if (token.kind == "activity" and token.active and token.incoming is not None
+                    and target == self.target and playing is True and self.playing
+                    and video in ("webrtc", "snapshots")):
+                self._update(target, stream_switch=video)
+                return True
+            generation = self.generation
             if token.kind == "frame":
                 if target != self.target:
                     self._update(target)
@@ -397,6 +416,15 @@ class Monitor:
                 if token.incoming is None and self.target is not None:
                     self._update(None)  # A fresh page needs its own target handshake.
                 self._update(target, enabled, playing)
+            if token.kind == "activity" and playing is True:
+                if generation != self.generation:
+                    self.video_requested = video is True
+                elif video is False:
+                    self.video_requested = False
+                    self.video_answer = None
+                elif (self.video_requested and isinstance(video, str) and len(video) <= 32_768
+                      and video.startswith("v=0")):
+                    self.video_answer = video
             return True
 
     def renew(self, target, generation, enabled=None, playing=None):
@@ -429,6 +457,7 @@ class Monitor:
     def run(self):
         client, generation = None, -1
         keepalive_at = status_at = retry_at = 0
+        video_started, video_session = False, None
         try:
             while True:
                 with self.condition:
@@ -452,10 +481,13 @@ class Monitor:
                             self.condition.wait(timeout=min(self.expires, retry_at) - now)
                             continue
                     else:
-                        camera_due = playing and now >= retry_at and (now >= keepalive_at or self.frame_ready)
+                        if self.video_requested:
+                            camera_due = playing and (not video_started or self.video_answer is not None)
+                        else:
+                            camera_due = playing and now >= retry_at and (now >= keepalive_at or self.frame_ready)
                         if self.light is None and now < status_at and not camera_due:
                             deadlines = [self.expires, status_at]
-                            if playing:
+                            if playing and not self.video_requested:
                                 deadlines.append(retry_at if now < retry_at else keepalive_at)
                             self.condition.wait(timeout=min(deadlines) - now)
                             continue
@@ -469,6 +501,7 @@ class Monitor:
                                 self.close_client(client)
                         keepalive_at = 0
                         status_at = time.monotonic()
+                        video_started, video_session = False, None
                     if not self.current(generation):
                         continue
                     with self.condition:
@@ -501,6 +534,31 @@ class Monitor:
                         continue
                     if not playing or time.monotonic() < retry_at:
                         continue
+                    with self.condition:
+                        if generation != self.generation:
+                            continue
+                        video, answer = self.video_requested, self.video_answer
+                        self.video_answer = None
+                    if video:
+                        try:
+                            if not video_started:
+                                video_started = True
+                                offer = client.video_offer()
+                                if offer:
+                                    video_session = offer["id"]
+                                    self.emit(generation, {"video_offer": offer["sdp"]})
+                                    continue
+                            else:
+                                if answer is not None and video_session is not None:
+                                    client.video_answer(video_session, answer)
+                                    video_session = None
+                                continue
+                        except (OSError, RuntimeError):
+                            pass
+                        with self.condition:
+                            if generation != self.generation:
+                                continue
+                            self.video_requested = False
                     if time.monotonic() >= keepalive_at:
                         client.start_monitor()
                         keepalive_at = time.monotonic() + 60
@@ -735,7 +793,11 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                 return
             enabled = data.get("enabled") if kind == "light" else None
             playing = data.get("playing") if kind == "activity" else None
-            monitor.apply(token, connection.target, enabled, playing)
+            video = data.get("video") if kind == "activity" else None
+            if video is None:
+                monitor.apply(token, connection.target, enabled, playing)
+            else:
+                monitor.apply(token, connection.target, enabled, playing, video=video)
         except Exception as error:
             if revision != self.connection_revision or self.monitor is not monitor:
                 return

@@ -79,6 +79,8 @@ export interface HostMessage {
   light_error?: string;
   failed?: boolean;
   image?: string;
+  video_offer?: string;
+  stream_switch?: 'webrtc' | 'snapshots';
 }
 
 export interface OrcaBridge {
@@ -87,6 +89,7 @@ export interface OrcaBridge {
     type: string;
     active?: boolean;
     playing?: boolean;
+    video?: boolean | string;
     enabled?: boolean;
     generation?: number;
   }): void;

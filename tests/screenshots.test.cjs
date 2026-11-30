@@ -21,6 +21,7 @@ const stubImageURLs = (window) => {
       beforeParse(window) {
         window.ResizeObserver = class {
           observe() {}
+          unobserve() {}
           disconnect() {}
         };
         stubImageURLs(window);
@@ -122,17 +123,22 @@ const stubImageURLs = (window) => {
   const previewErrors = [];
   const previewConsole = new VirtualConsole();
   previewConsole.on('jsdomError', (error) => previewErrors.push(error));
-  const preview = new JSDOM(fs.readFileSync(`${directory}/index.html`, 'utf8'), {
-    runScripts: 'dangerously',
-    virtualConsole: previewConsole,
-    beforeParse(window) {
-      stubImageURLs(window);
-      window.ResizeObserver = class {
-        observe() {}
-        disconnect() {}
-      };
-    },
-  });
+  const previewPage = fs.readFileSync(`${directory}/index.html`, 'utf8');
+  const openPreview = (hash = '') =>
+    new JSDOM(previewPage, {
+      url: 'file:///preview/index.html' + hash,
+      runScripts: 'dangerously',
+      virtualConsole: previewConsole,
+      beforeParse(window) {
+        stubImageURLs(window);
+        window.ResizeObserver = class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        };
+      },
+    });
+  const preview = openPreview();
   try {
     await settle();
     const doc = preview.window.document;
@@ -158,6 +164,8 @@ const stubImageURLs = (window) => {
       'phase-unknown': 'printing',
       'plan-only': 'printing',
       'preparing-no-plan': 'preparing',
+      'camera-webrtc': 'printing',
+      'camera-snapshots': 'printing',
       connecting: 'printing',
       'stream-waiting': 'printing',
       'stream-error': 'printing',
@@ -222,6 +230,11 @@ const stubImageURLs = (window) => {
         assert.equal(doc.getElementById('empty').hidden, false);
         assert.match(doc.getElementById('empty').textContent, /Connecting to camera/);
       }
+      if (state === 'camera-snapshots') {
+        assert.equal(doc.getElementById('stream-trigger').getAttribute('aria-expanded'), 'true');
+        const mode = doc.querySelector('#stream-panel button[aria-pressed="true"]');
+        assert.equal(mode?.getAttribute('aria-label'), 'JPEG snapshots');
+      }
       if (state === 'stream-waiting') {
         assert.equal(doc.getElementById('camera').dataset.state, 'waiting');
         assert.match(doc.getElementById('camera').textContent, /3s/);
@@ -248,6 +261,7 @@ const stubImageURLs = (window) => {
         doc.querySelector('[data-preview-state][aria-pressed="true"]').dataset.previewState,
         state,
       );
+      assert.equal(preview.window.location.hash, `#${state}`);
       assert.equal(picker.getAttribute('aria-expanded'), 'false');
       if (['phase-unknown', 'plan-only'].includes(state))
         assert.equal(doc.getElementById('printer').textContent, 'Printing');
@@ -297,6 +311,22 @@ const stubImageURLs = (window) => {
       new preview.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     );
     assert.equal(picker.getAttribute('aria-expanded'), 'false', 'Escape closes the choices');
+    for (const [hash, expected] of [
+      ['#paused-observed', 'paused-observed'],
+      ['#unknown', 'preparing'],
+    ]) {
+      const restored = openPreview(hash);
+      try {
+        await settle();
+        assert.equal(
+          restored.window.document.querySelector('[data-preview-state][aria-pressed="true"]')
+            .dataset.previewState,
+          expected,
+        );
+      } finally {
+        restored.window.close();
+      }
+    }
     assert.deepEqual(previewErrors, []);
   } finally {
     preview.window.close();

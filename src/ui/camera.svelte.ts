@@ -25,6 +25,11 @@ export class Camera {
   target = $state('Selected printer');
   warning = $state('Set the printer address in plugin Config.');
   imageVisible = $state(false);
+  videoVisible = $state(false);
+  videoAvailable = $state(false);
+  videoSelected = $state(false);
+  dimensions = $state('');
+  private videoFPS = $state<number | null>(null);
   fps = $state(0);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
@@ -39,7 +44,9 @@ export class Camera {
   );
   status = $derived(
     this.issueAt === null
-      ? this.fps.toFixed(1) + ' FPS'
+      ? this.videoVisible && this.videoFPS === null
+        ? '— FPS'
+        : (this.videoFPS ?? this.fps).toFixed(1) + ' FPS'
       : this.seconds > 5
         ? this.issue + ' · ' + this.seconds + 's'
         : (this.imageVisible ? '' : 'Connecting · ') + this.seconds + 's',
@@ -67,10 +74,18 @@ export class Camera {
   private generation = -1;
   private lastFrame = 0;
   private frameURL: string | null = null;
+  private peer: RTCPeerConnection | null = null;
+  private videoTime = 0;
+  private videoFrames = 0;
+  private videoFrameRequest: number | null = null;
+  private videoFrameSample: VideoFrameCallbackMetadata | null = null;
+  private videoRecoveryAt: number | null = null;
+  private videoStatsPending = false;
 
   constructor(
     private bridge: OrcaBridge,
     private image: HTMLImageElement,
+    private video: HTMLVideoElement,
   ) {}
 
   private setStats(stats: PrintStats | null = null, unavailable = false) {
@@ -126,9 +141,128 @@ export class Camera {
     this.image.removeAttribute('src');
   }
 
+  private closeVideo() {
+    this.peer?.close();
+    this.peer = null;
+    if (this.videoFrameRequest !== null)
+      this.video.cancelVideoFrameCallback(this.videoFrameRequest);
+    this.videoFrameRequest = this.videoFrameSample = null;
+    if (this.video.srcObject) this.video.srcObject = null;
+    this.videoVisible = false;
+    this.videoFPS = null;
+    this.videoTime = this.videoFrames = 0;
+    this.videoRecoveryAt = null;
+    this.videoStatsPending = false;
+  }
+
+  private fallBackToImages() {
+    this.closeVideo();
+    this.videoSelected = false;
+    this.interrupt('Camera not updating');
+    this.tick();
+  }
+
+  private async recoverVideo(peer: RTCPeerConnection, frameAt: number) {
+    this.videoStatsPending = true;
+    try {
+      const stats = await peer.getStats();
+      const stream = this.video.srcObject;
+      if (this.peer !== peer || this.lastFrame !== frameAt || !stream) return;
+      const receivingVideo = Array.from(stats.values()).some(
+        (stat) =>
+          stat.type === 'inbound-rtp' &&
+          (stat.kind ?? stat.mediaType) === 'video' &&
+          Math.abs(stat.timestamp - stat.lastPacketReceivedTimestamp) < 2000,
+      );
+      if (!receivingVideo) return;
+      this.videoRecoveryAt = Date.now();
+      this.videoFPS = this.videoFrameSample = null;
+      if (!this.video.paused) {
+        // Reattach the live track if the browser stopped presenting it without pausing.
+        this.video.srcObject = null;
+        this.video.srcObject = stream;
+        this.videoTime = this.videoFrames = 0;
+        this.videoVisible = false;
+      }
+      await this.video.play();
+    } catch {
+      // The frame deadline still applies if stats or playback are unavailable.
+    } finally {
+      if (this.peer === peer) this.videoStatsPending = false;
+    }
+  }
+
+  private measureVideoFPS(peer: RTCPeerConnection) {
+    if (typeof this.video.requestVideoFrameCallback !== 'function') return;
+    const sample: VideoFrameRequestCallback = (_, frame) => {
+      if (this.peer !== peer) return;
+      const previous = this.videoFrameSample;
+      if (!previous || frame.presentedFrames < previous.presentedFrames) {
+        this.videoFrameSample = frame;
+      } else {
+        const elapsed = frame.presentationTime - previous.presentationTime;
+        if (elapsed >= 250) {
+          this.videoFPS = ((frame.presentedFrames - previous.presentedFrames) * 1000) / elapsed;
+          this.videoFrameSample = frame;
+        }
+      }
+      this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
+    };
+    this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
+  }
+
+  private async connectVideo(sdp: string) {
+    const generation = this.generation;
+    let attempt: RTCPeerConnection | null = null;
+    const current = () => this.playing && this.generation === generation && attempt === this.peer;
+    try {
+      const peer = new RTCPeerConnection();
+      this.peer = attempt = peer;
+      this.measureVideoFPS(peer);
+      this.lastFrame = Date.now();
+      peer.addTransceiver('video', { direction: 'recvonly' });
+      peer.ondatachannel = ({ channel }) => {
+        if (channel.label === 'keepalive') channel.onmessage = () => channel.send('pong');
+      };
+      peer.ontrack = ({ track }) => {
+        if (!current() || track.kind !== 'video') return;
+        this.video.srcObject = new MediaStream([track]);
+        this.video.play().catch(() => {
+          if (current()) this.fallBackToImages();
+        });
+      };
+      peer.onconnectionstatechange = () => {
+        if (current() && peer.connectionState === 'failed') this.fallBackToImages();
+      };
+      await peer.setRemoteDescription({ type: 'offer', sdp });
+      await peer.setLocalDescription(await peer.createAnswer());
+      if (!current()) return;
+      const sendAnswer = () => {
+        if (current() && peer.iceGatheringState === 'complete' && peer.localDescription) {
+          peer.onicegatheringstatechange = null;
+          this.bridge.postMessage({
+            type: 'activity',
+            active: true,
+            playing: true,
+            generation,
+            video: peer.localDescription.sdp,
+          });
+        }
+      };
+      peer.onicegatheringstatechange = sendAnswer;
+      sendAnswer();
+    } catch {
+      if (current() && this.videoSelected) this.fallBackToImages();
+    }
+  }
+
   stop = () => {
     this.playing = false;
     this.clearImage();
+    this.closeVideo();
+    this.videoSelected = false;
+    this.videoAvailable = false;
+    this.dimensions = '';
     this.issueAt = null;
     this.issue = '';
     this.fps = 0;
@@ -137,6 +271,7 @@ export class Camera {
   play = () => {
     if (document.hidden || !this.supported) return;
     this.playing = true;
+    this.videoSelected = typeof RTCPeerConnection === 'function';
     this.notice = '';
     this.noticeAt = null;
     this.pendingNotice = '';
@@ -145,6 +280,18 @@ export class Camera {
     this.issue = 'Camera not responding';
     this.tick();
   };
+
+  switchStream(video: boolean) {
+    if (!this.playing || !this.videoAvailable || video === this.videoSelected || document.hidden)
+      return;
+    this.bridge.postMessage({
+      type: 'activity',
+      active: true,
+      playing: true,
+      generation: this.generation,
+      video: video ? 'webrtc' : 'snapshots',
+    });
+  }
 
   setLight = (enabled: boolean) => {
     if (this.active && !document.hidden && !this.lightDisabled && this.light !== null) {
@@ -174,6 +321,36 @@ export class Camera {
       return;
     }
     this.active = true;
+    if (this.peer) {
+      const time = this.video.currentTime;
+      if (time > this.videoTime) {
+        const frames = this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+        if (
+          (this.videoFrameRequest === null || this.videoFPS === null) &&
+          this.videoVisible &&
+          frames > this.videoFrames &&
+          this.now > this.lastFrame
+        ) {
+          this.videoFPS = ((frames - this.videoFrames) * 1000) / (this.now - this.lastFrame);
+        }
+        this.videoVisible = true;
+        const { videoWidth, videoHeight } = this.video;
+        this.dimensions = videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : '';
+        this.videoTime = time;
+        this.videoFrames = frames;
+        this.videoRecoveryAt = null;
+        this.lastFrame = this.now;
+        this.issueAt = null;
+        this.issue = '';
+      } else if (this.now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) {
+        this.fallBackToImages();
+        return;
+      } else if (this.videoVisible && this.video.srcObject && this.now - this.lastFrame > 1000) {
+        this.interrupt('Camera not updating');
+        if (this.videoRecoveryAt === null && !this.videoStatsPending)
+          void this.recoverVideo(this.peer, this.lastFrame);
+      }
+    }
     if (this.playing && this.imageVisible && this.now - this.lastFrame > 1000) {
       this.issueAt ??= this.lastFrame;
       if (!this.issue) this.issue = 'Camera not updating';
@@ -182,6 +359,9 @@ export class Camera {
       type: 'activity',
       active: true,
       playing: this.playing,
+      ...(this.playing && typeof RTCPeerConnection === 'function'
+        ? { video: this.videoSelected }
+        : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
     });
   };
@@ -215,7 +395,10 @@ export class Camera {
     if (data.type === 'target' && data.generation !== undefined && data.target !== undefined) {
       if (this.generation >= 0 && data.generation < this.generation) return;
       const changed = this.generation !== data.generation || this.target !== data.target;
-      if (changed) this.resetStatus();
+      if (changed && !data.stream_switch) {
+        this.resetStatus();
+        this.videoAvailable = false;
+      }
       this.supported = true;
       if (this.targetUnavailable) {
         this.warning = '';
@@ -225,6 +408,9 @@ export class Camera {
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
         this.clearImage();
+        this.closeVideo();
+        this.dimensions = '';
+        if (data.stream_switch) this.videoSelected = data.stream_switch === 'webrtc';
         this.lastFrame = this.now = Date.now();
         this.issueAt = this.playing ? this.lastFrame : null;
         this.issue = this.playing ? 'Camera not responding' : '';
@@ -286,7 +472,13 @@ export class Camera {
       }
     }
     if (!this.playing) return;
+    if (data.video_offer && this.videoSelected && !this.peer && !this.imageVisible) {
+      this.videoAvailable = true;
+      void this.connectVideo(data.video_offer);
+    }
     if (data.image) {
+      if (this.peer) this.closeVideo();
+      this.videoSelected = false;
       const { generation: frameGeneration, fps = 0, frozen } = data;
       const acknowledge = () => {
         if (this.active && this.playing && this.generation === frameGeneration)
@@ -314,6 +506,9 @@ export class Camera {
         if (this.active && this.playing && this.generation === frameGeneration) {
           this.lastFrame = Date.now();
           this.imageVisible = true;
+          const { naturalWidth, naturalHeight } = this.image;
+          this.dimensions =
+            naturalWidth && naturalHeight ? `${naturalWidth} × ${naturalHeight}` : '';
           this.now = Date.now();
           this.fps = fps;
           if (frozen) this.interrupt('Camera not updating');

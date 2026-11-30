@@ -38,6 +38,8 @@ PREVIEW_LABELS = {
     "phase-unknown": "Unknown phase",  # Active print without reliable layers.
     "plan-only": "Estimate unavailable",  # Original plan without a current estimate.
     "preparing-no-plan": "Preparation without plan",  # Missing slicer metadata during preparation.
+    "camera-webrtc": "Camera · WebRTC",  # Video selected with both camera modes available.
+    "camera-snapshots": "Camera · JPEG snapshots",  # Snapshots selected with both camera modes available.
     "connecting": "Connecting to camera",  # Startup before the first camera image.
     "stream-waiting": "Camera retry (3s)",  # Temporary interruption without error prose.
     "stream-error": "Camera error (8s)",  # Persistent interruption with error details.
@@ -136,7 +138,7 @@ def screenshot_page(camera=None):
     fixtures["plan-only"] = dict(fixtures["printing"], progress=.56, current_layer=48, remaining=None)
     fixtures["preparing-no-plan"] = dict(fixtures["preparing"], planned_total=None,
                                          material_vendor=None, material_subtype=None, material_profile=None)
-    for state in ("connecting", "stream-waiting", "stream-error", "light-error"):
+    for state in ("camera-webrtc", "camera-snapshots", "connecting", "stream-waiting", "stream-error", "light-error"):
         fixtures[state] = dict(fixtures["printing"])
     for state in ("permission-denied", "config-missing", "printer-unavailable"):
         fixtures[state] = {"state": "unavailable"}
@@ -167,22 +169,88 @@ def screenshot_page(camera=None):
 (() => {
 const NativeDate = window.Date;
 let screenshotOffset = 0;
+let screenshotVideoStarted = null;
 window.Date = class extends NativeDate {
   constructor(...args) { super(...(args.length ? args : ['2026-11-02T12:00:00Z'])); }
-  static now() { return new NativeDate('2026-11-02T12:00:00Z').getTime() + screenshotOffset; }
+  static now() { return new NativeDate('2026-11-02T12:00:00Z').getTime() + screenshotOffset
+    + (screenshotVideoStarted === null ? 0 : performance.now() - screenshotVideoStarted); }
 };
 Object.defineProperty(document, 'hidden', {get: () => false});
 const screenshotFixtures = __FIXTURES__;
 const screenshotLabels = __LABELS__;
 const screenshotStates = Object.keys(screenshotFixtures);
 const screenshotImage = __IMAGE__;
-let screenshotState = __SCREENSHOT_STATE__, screenshotHandler, screenshotLight = true;
+const defaultScreenshotState = __SCREENSHOT_STATE__;
+const rememberPreviewState = __REMEMBER_PREVIEW_STATE__;
+function stateFromHash() {
+  const state = location.hash.slice(1);
+  return Object.hasOwn(screenshotFixtures, state) ? state : defaultScreenshotState;
+}
+let screenshotState = rememberPreviewState ? stateFromHash() : defaultScreenshotState;
+let screenshotHandler, screenshotLight = true;
 let screenshotAppliedState, screenshotGeneration = 0;
 let screenshotSample, screenshotSuspended = false;
+let screenshotPlaying = false, screenshotMode;
+const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots'};
 const copySample = stats => JSON.parse(JSON.stringify(stats));
+function savePreviewState() {
+  const hash = '#' + screenshotState;
+  if (rememberPreviewState && location.hash !== hash) location.hash = hash;
+}
+if (HTMLCanvasElement.prototype.captureStream) {
+  window.RTCPeerConnection = class {
+    iceGatheringState = 'complete';
+    addTransceiver() {}
+    async setRemoteDescription() {
+      const image = new Image();
+      image.src = screenshotImage;
+      await image.decode();
+      if (this.closed) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = 1920;
+      canvas.height = 1080;
+      const context = canvas.getContext('2d');
+      const draw = () => context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      draw();
+      [this.track] = canvas.captureStream(25).getVideoTracks();
+      this.timer = setInterval(draw, 40);
+      this.ontrack?.({track:this.track});
+    }
+    createAnswer() { return {type:'answer', sdp:'v=0'}; }
+    setLocalDescription(answer) { this.localDescription = answer; }
+    close() {
+      this.closed = true;
+      clearInterval(this.timer);
+      this.track?.stop();
+    }
+  };
+}
+function selectCameraMode(mode) {
+  screenshotMode = mode;
+  screenshotVideoStarted = mode === 'webrtc' ? performance.now() : null;
+  const generation = ++screenshotGeneration;
+  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:mode});
+  if (mode === 'webrtc') screenshotHandler({generation, video_offer:'v=0'});
+}
 function publishScreenshot() {
   const changed = screenshotAppliedState !== screenshotState;
-  if (changed) { screenshotOffset = 0; screenshotAppliedState = screenshotState; screenshotGeneration++; }
+  const cameraMode = cameraModes[screenshotState];
+  if (changed) {
+    if (screenshotMode && !cameraMode) window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+    screenshotMode = undefined;
+    screenshotVideoStarted = null;
+    screenshotOffset = 0;
+    screenshotAppliedState = screenshotState;
+    screenshotGeneration++;
+  }
+  if (cameraMode && screenshotPlaying && !screenshotMode) {
+    selectCameraMode('webrtc');
+    if (cameraMode === 'snapshots') selectCameraMode('snapshots');
+    queueMicrotask(() => {
+      const button = document.getElementById('stream-trigger');
+      if (cameraModes[screenshotState] && button?.getAttribute('aria-expanded') === 'false') button.click();
+    });
+  }
   const generation = screenshotGeneration;
   const interrupted = screenshotState.startsWith('stream-');
   // Decode the fixed camera image only after a state change or playback restart.
@@ -224,7 +292,7 @@ function publishScreenshot() {
     ...(!statusPreview || screenshotState === 'status-recovered' ? {light:offline ? null : screenshotLight} : {}), light_error:screenshotState === 'light-error' ? 'Could not change light — try again' : '',
     ...(!statusPreview || screenshotState === 'status-recovered' ? {stats:screenshotSample ?? screenshotFixtures[screenshotState]} : {}),
     ...(['unavailable', 'status-retrying', 'status-no-success'].includes(screenshotState) ? {stats:null, status_error:'timeout', light:null} : {}),
-    image:!needsImage || offline || screenshotState === 'connecting' || (interrupted && !changed) ? undefined : screenshotImage, fps:4.4, frozen:false});
+    image:!needsImage || offline || screenshotMode === 'webrtc' || screenshotState === 'connecting' || (interrupted && !changed) ? undefined : screenshotImage, fps:4.4, frozen:false});
   if (changed && screenshotState === 'status-expired') queueMicrotask(() => window.dispatchEvent(new Event('pageshow')));
   if (offline) {
     screenshotHandler({generation, failed:true, camera:'Cannot reach printer — check its address and connection'});
@@ -253,13 +321,17 @@ function publishScreenshot() {
     }
   });
 }
+function showPreviewState(state) {
+  screenshotSample = undefined;
+  screenshotState = state;
+  publishScreenshot();
+}
 window.previewDriver = {
   get sample() { return copySample(screenshotSample ?? screenshotFixtures[screenshotState]); },
   selectState(state) {
     if (!Object.hasOwn(screenshotFixtures, state)) throw new Error("Unknown preview state: " + state);
-    screenshotSample = undefined;
-    screenshotState = state;
-    publishScreenshot();
+    showPreviewState(state);
+    savePreviewState();
   },
   async withSamples(run) {
     const state = screenshotState, sample = screenshotSample, offset = screenshotOffset;
@@ -287,11 +359,25 @@ window.orca = {
   onMessage(callback) { screenshotHandler = callback; },
   postMessage(message) {
     if (message.type === 'activity' && message.active && !screenshotSuspended) {
+      screenshotPlaying = message.playing;
+      if (!screenshotPlaying) {
+        screenshotMode = undefined;
+        screenshotVideoStarted = null;
+      } else if (cameraModes[screenshotState] && message.generation === screenshotGeneration
+        && ['webrtc', 'snapshots'].includes(message.video) && message.video !== screenshotMode) {
+        screenshotState = screenshotAppliedState = 'camera-' + message.video;
+        savePreviewState();
+        selectCameraMode(message.video);
+      }
       publishScreenshot();
     }
     if (message.type === 'light') { screenshotLight = message.enabled; if (!screenshotSuspended) publishScreenshot(); }
   }
 };
+if (rememberPreviewState) window.addEventListener('hashchange', () => {
+  const state = stateFromHash();
+  if (state !== screenshotState) showPreviewState(state);
+});
 window.addEventListener('DOMContentLoaded', () => {
   const picker = document.getElementById('preview-picker');
   const trigger = document.getElementById('preview-state');
@@ -366,7 +452,8 @@ body { --viewer-top:calc(100vw * .05231144); }
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     for state in STATES:
-        view = page.replace("__SCREENSHOT_STATE__", json.dumps(state))
+        view = (page.replace("__SCREENSHOT_STATE__", json.dumps(state))
+                .replace("__REMEMBER_PREVIEW_STATE__", "false"))
         (output / (state + ".html")).write_text(authorize_preview_scripts(view))
         surface_view = view.replace("<body>", '<body class="screenshot-surface">').replace(
             "</head>", """<style>
@@ -420,6 +507,7 @@ body .viewer #camera { background:#17202be8; border-color:#ffffff40; }
 #preview-controls .preview-panel a { display:block; margin-top:6px; padding:8px; border-top:1px solid #ffffff20; color:#a0cbff; text-decoration:none; }
 </style>"""
     index = (page.replace("__SCREENSHOT_STATE__", json.dumps("preparing"))
+             .replace("__REMEMBER_PREVIEW_STATE__", "true")
              .replace("</head>", preview_style + "</head>")
              .replace("<body>", "<body>" + controls))
     entry = output / "index.html"

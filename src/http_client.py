@@ -305,6 +305,29 @@ class HttpClient:
             "script": "SET_LED LED=cavity_led WHITE=%d SYNC=0" % command.enabled,
         })
 
+    def camera_video_offer(self):
+        result = self._query("/server/webcams/list")
+        webcams = result.get("webcams") if isinstance(result, dict) else None
+        if not isinstance(webcams, list) or not any(
+            isinstance(camera, dict) and camera.get("enabled") is True
+            and camera.get("name") == "case" and camera.get("service") == "webrtc-camerastreamer"
+            and camera.get("stream_url") == "/webcam/webrtc"
+            for camera in webcams
+        ):
+            return None
+        offer = self.json("/webcam/webrtc", {"type": "request", "keepAlive": True})
+        if (not isinstance(offer, dict) or offer.get("type") != "offer"
+                or not isinstance(offer.get("id"), str) or not 0 < len(offer["id"]) <= 128
+                or not isinstance(offer.get("sdp"), str) or not offer["sdp"].startswith("v=0")
+                or len(offer["sdp"]) > 32_768):
+            return None
+        return {"id": offer["id"], "sdp": offer["sdp"]}
+
+    def camera_video_answer(self, session, sdp):
+        result = self.json("/webcam/webrtc", {"type": "answer", "id": session, "sdp": sdp})
+        if not isinstance(result, dict) or result.get("type") != "ok":
+            raise InvalidResponse("The camera rejected the video connection.")
+
     def camera_snapshot(self) -> CameraSnapshot:
         data, modified = self.request("/server/files/camera/monitor.jpg?cacheBust=" + str(time.time_ns()),
                                       limit=4_000_000)
