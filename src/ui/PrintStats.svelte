@@ -311,6 +311,14 @@
             value={stats?.part_fan}
           />
         </div>{/if}{/snippet}
+    {#snippet cavity(value: number)}
+      <dt id="cavity-label">Cavity</dt>
+      <dd id="cavity-value">
+        <span class="temperature-current"
+          >{Math.round(value)} <small class="temperature-unit">°C</small></span
+        >
+      </dd>
+    {/snippet}
   </Toolheads>
 </section>
 
@@ -581,6 +589,11 @@
   .bed-fans {
     display: grid;
     gap: 4px;
+  }
+  #stats #cavity-label {
+    margin: 0;
+    font-size: 8px;
+    line-height: 10px;
   }
   .fan-islands {
     position: absolute;

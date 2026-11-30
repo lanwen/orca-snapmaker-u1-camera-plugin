@@ -88,6 +88,7 @@ def screenshot_page(camera=None):
                      "aux_fan": {"speed": .7, "rpm": 3200},
                      "part_fan": {"speed": 1, "rpm": 8200},
                      "bed": {"temperature": 59, "target": 60},
+                     "cavity_temperature": 32,
                      "hotend": {"temperature": 209, "target": 210}},
     }
     fixtures["top-cover-missing"] = dict(fixtures["printing"],
@@ -124,6 +125,7 @@ def screenshot_page(camera=None):
                                bed={"temperature": 45, "target": 0},
                                hotend={"temperature": 95, "target": 0})
     fixtures["standby"] = {"state": "standby", "bed": {"temperature": 24, "target": 0},
+                           "cavity_temperature": 24,
                            "hotend": {"temperature": 25, "target": 0}}
     fixtures["unavailable"] = {"state": "unavailable"}
     for state in ("status-waiting", "status-retrying", "status-no-success", "status-expired"):

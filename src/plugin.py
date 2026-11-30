@@ -169,6 +169,9 @@ def print_metrics(status, metadata=None, *, slice_source=None):
     purifier = purifier if isinstance(purifier, dict) and purifier.get("power_detected") is True else {}
     circulation = fan(purifier.get("inner_fan"))
     circulation["rpm"] = nonnegative(purifier.get("inner_fan_rpm"))
+    cavity_temperature = (status.get("temperature_sensor cavity") or {}).get("temperature")
+    if type(cavity_temperature) not in (int, float) or not math.isfinite(cavity_temperature):
+        cavity_temperature = None
     active = tools[index] if index is not None else {}
     return {"state": state, "progress": progress,
             "current_layer": current,
@@ -186,6 +189,7 @@ def print_metrics(status, metadata=None, *, slice_source=None):
             "material_subtype": active.get("material_subtype"),
             "material_profile": active.get("material_profile"),
             "color": active.get("color"), "bed": status.get("heater_bed") or {},
+            "cavity_temperature": cavity_temperature,
             "hotend": status.get(name) or {} if match else {}}
 
 
@@ -227,6 +231,7 @@ class Printer:
                                                                           "filament_vendor", "filament_sub_type",
                                                                           "extruder_map_table", "filament_exist")),
                                          ObjectQuery("heater_bed", ("temperature", "target")),
+                                         ObjectQuery("temperature_sensor cavity", ("temperature",)),
                                          ObjectQuery("purifier", ("power_detected", "exhaust_fan", "inner_fan", "inner_fan_rpm")),
                                          *(ObjectQuery(name, ("speed", "rpm")) for name in
                                            ("fan_generic cavity_fan", "fan", "fan_generic e1_fan",

@@ -2,7 +2,12 @@
   import { onMount, tick, type Snippet } from 'svelte';
   import type { PrintStats, Toolhead } from './types';
   import { selectTool } from './tool-selection';
-  let { stats, hotend, bed }: { stats: PrintStats | null; hotend: Snippet; bed: Snippet } =
+  let {
+    stats,
+    hotend,
+    bed,
+    cavity,
+  }: { stats: PrintStats | null; hotend: Snippet; bed: Snippet; cavity: Snippet<[number]> } =
     $props();
   let root: HTMLElement;
   let dismissed = $state<number | null>(null);
@@ -149,6 +154,11 @@
 >
   <dl class="sheet">
     <div class="bed-temperature">{@render bed()}</div>
+    {#if stats?.state !== 'unavailable' && typeof stats?.cavity_temperature === 'number' && Number.isFinite(stats.cavity_temperature)}
+      <div class="cavity-temperature" class:cavity-bottom={active < 2}>
+        {@render cavity(stats.cavity_temperature)}
+      </div>
+    {/if}
     <div class="current-temperature" hidden={stats?.state === 'complete'}>{@render hotend()}</div>
   </dl>
   <div class="index-stack" hidden={!showTabs}>
@@ -346,6 +356,19 @@
   }
   .bed-temperature {
     align-self: stretch;
+  }
+  .cavity-temperature {
+    width: max-content;
+    white-space: nowrap;
+  }
+  #hardware-stat:not(.idle) :is(.cavity-temperature, .current-temperature) {
+    grid-area: 1 / 2;
+  }
+  #hardware-stat:not(.idle) .cavity-temperature {
+    margin-left: 12px;
+  }
+  #hardware-stat:not(.idle) .cavity-bottom {
+    align-self: end;
   }
   #hardware-stat:has(.index-stack:not([hidden]))
     .bed-temperature:has(:global(dd:not([hidden])))::after {
