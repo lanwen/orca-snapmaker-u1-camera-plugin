@@ -5,32 +5,37 @@
   import PrintState from './PrintState.svelte';
   import LightControl from './LightControl.svelte';
   import StreamControls from './StreamControls.svelte';
+  import { StatusDelivery, StreamState } from './types';
+
+  const statusAnnouncements = {
+    [StatusDelivery.Waiting]: 'Waiting for printer status.',
+    [StatusDelivery.Fresh]: 'Printer status current.',
+    [StatusDelivery.Retrying]: 'Printer status unavailable. Waiting for a new reading.',
+  } satisfies Record<StatusDelivery, string>;
 
   let image: HTMLImageElement;
   let video: HTMLVideoElement;
   let camera = $state<Camera>();
+  const statusRetrying = $derived(camera?.statusDelivery === StatusDelivery.Retrying);
+  const statusWaiting = $derived(camera?.statusDelivery === StatusDelivery.Waiting);
+  const streamRetrying = $derived(camera?.streamStatus.state === StreamState.Error);
   const timerStart = $derived(
-    camera?.statusDelivery === 'retrying'
-      ? camera.statusInterruptedAt
-      : (camera?.pauseObservedAt ?? null),
+    statusRetrying ? (camera?.statusInterruptedAt ?? null) : (camera?.pauseObservedAt ?? null),
   );
   const stateAge = $derived(
     timerStart === null ? null : Math.max(0, Math.floor(((camera?.now ?? 0) - timerStart) / 1000)),
   );
   const timerMeaning = $derived(
-    camera?.statusDelivery === 'retrying'
+    statusRetrying
       ? 'Time since printer status became unavailable'
       : 'Time since the printer pause was observed',
   );
-  const deliveryAnnouncement = $derived(
-    camera?.statusDelivery === 'retrying'
-      ? 'Printer status unavailable. Waiting for a new reading.'
-      : camera?.pauseObservedAt != null
-        ? 'Printer pause observed. Timer shows time since it was observed.'
-        : camera?.statusDelivery === 'fresh'
-          ? 'Printer status current.'
-          : 'Waiting for printer status.',
-  );
+  const deliveryAnnouncement = $derived.by(() => {
+    if (!statusRetrying && camera?.pauseObservedAt != null) {
+      return 'Printer pause observed. Timer shows time since it was observed.';
+    }
+    return statusAnnouncements[camera?.statusDelivery ?? StatusDelivery.Waiting];
+  });
   function age(seconds: number) {
     return seconds < 60
       ? seconds + 's'
@@ -68,17 +73,13 @@
         <span
           id="status-delivery"
           data-state={camera?.statusDelivery}
-          class:sr-only={camera?.statusDelivery !== 'waiting'}
+          class:sr-only={!statusWaiting}
           hidden={!camera?.statusDelivery}
         >
           <span id="status-delivery-label" class="sr-only" role="status" aria-atomic="true"
             >{deliveryAnnouncement}</span
           >
-          <span
-            id="status-delivery-value"
-            aria-hidden="true"
-            hidden={camera?.statusDelivery !== 'waiting'}>Waiting</span
-          >
+          <span id="status-delivery-value" aria-hidden="true" hidden={!statusWaiting}>Waiting</span>
         </span>
       </div>
       <div class="printer-meta">
@@ -137,7 +138,7 @@
   <div
     id="empty"
     hidden={!camera?.playing || camera?.imageVisible || camera?.videoVisible}
-    data-retrying={camera?.streamState === 'error' || undefined}
+    data-retrying={streamRetrying || undefined}
   >
     <div class="connection-pending">
       <svg viewBox="0 0 56 40" fill="none" stroke-linecap="round" aria-hidden="true">
@@ -151,7 +152,7 @@
         </g>
       </svg>
       <span role="status">
-        {camera?.streamState === 'error' ? 'Retrying connection…' : 'Connecting to camera…'}
+        {streamRetrying ? 'Retrying connection…' : 'Connecting to camera…'}
       </span>
     </div>
   </div>

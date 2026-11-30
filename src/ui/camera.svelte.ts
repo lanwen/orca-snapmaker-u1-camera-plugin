@@ -1,12 +1,8 @@
 import { SnapshotPlayback } from './playback/snapshots.svelte';
 import { StreamMode } from './playback/mode';
-import { WebRTCPlayback } from './playback/webrtc.svelte';
-import type { HostMessage, OrcaBridge, PrintStats, StatusDelivery } from './types';
-
-type StreamState =
-  | 'live' // Fresh images are arriving; show FPS with a blue dot.
-  | 'waiting' // Connecting or interrupted for at most five seconds; show an orange counter.
-  | 'error'; // Interrupted for more than five seconds; show the reason with a red outline.
+import { PlaybackSample, WebRTCPlayback } from './playback/webrtc.svelte';
+import { StatusDelivery, StreamState } from './types';
+import type { HostMessage, OrcaBridge, PrintStats } from './types';
 
 function statusGuidance(category: string | undefined): string {
   switch (category) {
@@ -39,29 +35,24 @@ export class Camera {
   lightError = $state('');
   statusError = $state('');
   private noticeAt: number | null = null;
-  seconds = $derived(this.issueAt === null ? 0 : Math.floor((this.now - this.issueAt) / 1000));
-  streamState = $derived.by<StreamState>(() => {
+  streamStatus = $derived.by<{ state: StreamState; text: string }>(() => {
     if (this.issueAt === null) {
-      return 'live';
+      const videoFPS = this.webrtc.fps;
+      const text =
+        this.videoVisible && videoFPS === null
+          ? '— FPS'
+          : (videoFPS ?? this.fps).toFixed(1) + ' FPS';
+      return { state: StreamState.Live, text };
     }
-    return this.seconds > 5 ? 'error' : 'waiting';
-  });
-  status = $derived.by(() => {
-    switch (this.streamState) {
-      case 'live': {
-        const videoFPS = this.webrtc.fps;
-        if (this.videoVisible && videoFPS === null) {
-          return '— FPS';
-        }
-        return (videoFPS ?? this.fps).toFixed(1) + ' FPS';
-      }
-      case 'error':
-        return `${this.issue} · ${this.seconds}s`;
-      case 'waiting': {
-        const seconds = `${this.seconds}s`;
-        return this.imageVisible ? seconds : `Connecting · ${seconds}`;
-      }
+    const elapsed = Math.floor((this.now - this.issueAt) / 1000);
+    const seconds = `${elapsed}s`;
+    if (elapsed > 5) {
+      return { state: StreamState.Error, text: `${this.issue} · ${seconds}` };
     }
+    return {
+      state: StreamState.Waiting,
+      text: this.imageVisible ? seconds : `Connecting · ${seconds}`,
+    };
   });
   light = $state<boolean | null>(null);
   lightDisabled = $state(true);
@@ -76,16 +67,16 @@ export class Camera {
       return null;
     }
     if (this.stats && this.stats.state !== 'unavailable') {
-      return 'fresh';
+      return StatusDelivery.Fresh;
     }
     if (
       this.stats?.state === 'unavailable' ||
       this.statusError ||
       this.statusInterruptedAt !== null
     ) {
-      return 'retrying';
+      return StatusDelivery.Retrying;
     }
-    return 'waiting';
+    return StatusDelivery.Waiting;
   });
   private pendingNotice = '';
   private generation = -1;
@@ -110,7 +101,7 @@ export class Camera {
     return this.videoVisible ? this.webrtc.dimensions : this.imageDimensions;
   }
 
-  isStreamVisible(mode: StreamMode) {
+  isStreamVisible(mode: StreamMode): boolean {
     switch (mode) {
       case StreamMode.WebRTC:
         return this.videoVisible;
@@ -278,17 +269,22 @@ export class Camera {
       return;
     }
     this.active = true;
-    switch (this.webrtc.sample(this.now)) {
-      case 'frame':
+    const sample = this.webrtc.sample(this.now);
+    switch (sample) {
+      case PlaybackSample.Frame:
         this.issueAt = null;
         this.issue = '';
         break;
-      case 'failed':
+      case PlaybackSample.Failed:
         this.fallBackToImages();
         return;
-      case 'stalled':
+      case PlaybackSample.Stalled:
         this.interrupt('Camera not updating');
         break;
+      case undefined:
+        break;
+      default:
+        throw new Error(`Unexpected playback sample ${sample satisfies never}`);
     }
     if (this.playing && this.imageVisible && this.now - this.lastSnapshotAt > 1000) {
       this.issueAt ??= this.lastSnapshotAt;

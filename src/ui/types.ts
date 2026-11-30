@@ -1,9 +1,20 @@
 import type { StreamMode } from './playback/mode';
 
-export type StatusDelivery =
-  | 'waiting' // No successful reading or failed update in this session yet.
-  | 'fresh' // Current readings arrived within the status expiry window.
-  | 'retrying'; // A failed or expired reading is waiting for automatic recovery.
+export const StatusDelivery = {
+  Waiting: 'waiting', // No successful reading or failed update in this session yet.
+  Fresh: 'fresh', // Current readings arrived within the status expiry window.
+  Retrying: 'retrying', // A failed or expired reading is waiting for automatic recovery.
+} as const;
+
+export type StatusDelivery = (typeof StatusDelivery)[keyof typeof StatusDelivery];
+
+export const StreamState = {
+  Live: 'live', // Fresh frames are arriving and the FPS can be displayed.
+  Waiting: 'waiting', // Playback is connecting or has been interrupted for at most five seconds.
+  Error: 'error', // Playback has been interrupted for more than five seconds.
+} as const;
+
+export type StreamState = (typeof StreamState)[keyof typeof StreamState];
 
 export interface Heater {
   temperature?: number;

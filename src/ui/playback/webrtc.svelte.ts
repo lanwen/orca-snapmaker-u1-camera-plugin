@@ -1,7 +1,10 @@
-type PlaybackSample =
-  | 'frame' // Playback advanced and the dimensions and FPS can be displayed.
-  | 'stalled' // The last frame is still displayed while playback recovers.
-  | 'failed'; // The frame deadline expired and playback should fall back.
+export const PlaybackSample = {
+  Frame: 'frame', // Playback advanced and the dimensions and FPS can be displayed.
+  Stalled: 'stalled', // The last frame is still displayed while playback recovers.
+  Failed: 'failed', // The frame deadline expired and playback should fall back.
+} as const;
+
+export type PlaybackSample = (typeof PlaybackSample)[keyof typeof PlaybackSample];
 
 export class WebRTCPlayback {
   visible = $state(false);
@@ -175,16 +178,16 @@ export class WebRTCPlayback {
       this.videoFrames = frames;
       this.videoRecoveryAt = null;
       this.lastFrame = now;
-      return 'frame';
+      return PlaybackSample.Frame;
     }
     if (now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) {
-      return 'failed';
+      return PlaybackSample.Failed;
     }
     if (this.visible && this.video.srcObject && now - this.lastFrame > 1000) {
       if (this.videoRecoveryAt === null && !this.videoStatsPending) {
         void this.recoverVideo(this.peer, this.lastFrame);
       }
-      return 'stalled';
+      return PlaybackSample.Stalled;
     }
   }
 }

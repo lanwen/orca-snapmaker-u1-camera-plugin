@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Camera } from './camera.svelte';
   import { StreamMode } from './playback/mode';
+  import { StreamState } from './types';
 
   const modes = Object.values(StreamMode);
   const modeDetails = {
@@ -16,7 +17,15 @@
       estimateId: 'snapshot-fps-estimate',
       estimatedFPS: 4,
     },
-  };
+  } satisfies Record<
+    StreamMode,
+    { label: string; description: string; estimateId: string; estimatedFPS: number }
+  >;
+  const streamStatusPrefixes = {
+    [StreamState.Live]: 'Live: ',
+    [StreamState.Error]: 'Stream error: ',
+    [StreamState.Waiting]: 'Waiting: ',
+  } satisfies Record<StreamState, string>;
 
   let { camera }: { camera: Camera | undefined } = $props();
   let streamTrigger: HTMLButtonElement;
@@ -33,16 +42,9 @@
     }
     return 'Camera stream';
   });
-  const streamStatusPrefix = $derived.by(() => {
-    switch (camera?.streamState) {
-      case 'live':
-        return 'Live: ';
-      case 'error':
-        return 'Stream error: ';
-      default:
-        return 'Waiting: ';
-    }
-  });
+  const streamStatusPrefix = $derived(
+    streamStatusPrefixes[camera?.streamStatus.state ?? StreamState.Waiting],
+  );
   function closeStreamPanel() {
     streamHovered = streamPinned = false;
   }
@@ -93,10 +95,11 @@
     <div
       id="camera"
       role="status"
-      data-state={camera?.streamState}
+      data-state={camera?.streamStatus.state}
       bind:offsetHeight={streamStatusHeight}
     >
-      <span><span class="sr-only">{streamStatusPrefix}</span>{camera?.status ?? ''}</span>
+      <span><span class="sr-only">{streamStatusPrefix}</span>{camera?.streamStatus.text ?? ''}</span
+      >
       <span class="stream-dot" aria-hidden="true"></span>
     </div>
     <button
