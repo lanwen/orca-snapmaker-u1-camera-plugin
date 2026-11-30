@@ -810,6 +810,8 @@
   }
   #hardware-stat.standby {
     grid-column: 2;
+    grid-template-rows: auto;
+    height: auto;
     border-top: 0;
     border-left: 1px solid #ffffff28;
     padding: 0 0 0 6px;

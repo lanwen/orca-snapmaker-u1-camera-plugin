@@ -421,6 +421,25 @@
     footer > :global(.stream-controls) {
       grid-row: 2;
     }
+    footer:has(
+      > :global(#stats:is([data-state='standby'], [data-state='unavailable']):not([hidden]))
+    ) {
+      & > :global(.stream-controls) {
+        grid-row: 1;
+      }
+      @media (width > 550px) {
+        grid-template-columns: max-content minmax(0, 1fr);
+
+        & > :global(#stats) {
+          grid-column: 1;
+        }
+      }
+      @media (width <= 550px) {
+        &:has(> :global(.stream-controls:not([hidden]))) > :global(#stats) {
+          grid-row: 2;
+        }
+      }
+    }
   }
   @media (max-width: 550px) {
     header {
@@ -431,6 +450,46 @@
     }
     #target {
       max-width: 180px;
+    }
+  }
+  @media (max-height: 550px) {
+    .viewer:has(> #play:not([hidden])) {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      overflow: auto;
+      background: radial-gradient(ellipse at center, #26313c80, transparent 70%), #0b0e12;
+    }
+    .viewer:has(> #play:not([hidden])) > :is(header, footer, #play) {
+      position: relative;
+      inset: auto;
+    }
+    .viewer:has(> #play:not([hidden])) > header {
+      padding-block: 12px 0;
+    }
+    .viewer:has(> #play:not([hidden])) > footer {
+      padding-top: 8px;
+    }
+    .viewer:has(> #play:not([hidden])) :global(.fan-islands) {
+      position: static;
+      grid-area: 1 / 1 / auto / -1;
+      justify-self: end;
+      max-width: 100%;
+    }
+    #play:not([hidden]) {
+      gap: 8px;
+      padding: 8px;
+      background: transparent;
+    }
+    .play-circle {
+      width: 56px;
+      height: 56px;
+    }
+    #play svg {
+      width: 22px;
+      height: 22px;
+    }
+    #play:focus-visible {
+      outline-offset: -5px;
     }
   }
 </style>
