@@ -1,6 +1,6 @@
 type ImageSize = { width: number; height: number };
 
-export class JpegPlayback {
+export class SnapshotPlayback {
   private frameURL: string | null = null;
 
   constructor(private image: HTMLImageElement) {}

@@ -1,5 +1,5 @@
-import { JpegPlayback } from './jpeg-playback';
-import { WebRTCPlayback } from './webrtc-playback.svelte';
+import { SnapshotPlayback } from './playback/snapshots.svelte';
+import { WebRTCPlayback } from './playback/webrtc.svelte';
 import type { HostMessage, OrcaBridge, PrintStats, StatusDelivery } from './types';
 
 type StreamState =
@@ -75,7 +75,7 @@ export class Camera {
   private pendingNotice = '';
   private generation = -1;
   private lastSnapshotAt = 0;
-  private readonly jpeg: JpegPlayback;
+  private readonly snapshots: SnapshotPlayback;
   private readonly webrtc: WebRTCPlayback;
 
   constructor(
@@ -83,7 +83,7 @@ export class Camera {
     image: HTMLImageElement,
     video: HTMLVideoElement,
   ) {
-    this.jpeg = new JpegPlayback(image);
+    this.snapshots = new SnapshotPlayback(image);
     this.webrtc = new WebRTCPlayback(video);
   }
 
@@ -137,7 +137,7 @@ export class Camera {
   }
 
   private clearImage() {
-    this.jpeg.clear();
+    this.snapshots.clear();
     this.imageVisible = false;
   }
 
@@ -372,7 +372,7 @@ export class Camera {
       if (this.webrtc.active) this.webrtc.close();
       this.videoSelected = false;
       const { generation: frameGeneration, fps = 0, frozen } = data;
-      this.jpeg.show(data.image, (size) => {
+      this.snapshots.show(data.image, (size) => {
         if (!size) {
           this.imageVisible = false;
           this.interrupt('Could not display camera image');
