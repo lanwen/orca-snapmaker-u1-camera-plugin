@@ -197,7 +197,7 @@ class TestPreviewDriver:
             assert not client.evaluate("getComputedStyle(document.querySelector('.idle-filaments')).visibility === 'visible'")
 
     @pytest.mark.parametrize('width', [1100, 390], ids=['desktop', 'narrow'])
-    def test_idle_column_places_inspectable_rows_beside_bed(self, client, width):
+    def test_idle_column_places_inspectable_rows_beside_temperatures(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
                                                            "deviceScaleFactor": 1, "mobile": False})
         for state in ('complete', 'standby'):
@@ -218,7 +218,7 @@ class TestPreviewDriver:
               const palette = document.querySelector('.idle-filaments');
               const rows = [...palette.querySelectorAll('.idle-filament')];
               const bounds = rows.map(e => e.getBoundingClientRect().toJSON());
-              const bed = document.querySelector('.bed-temperature').getBoundingClientRect();
+              const temperatures = document.querySelector('#hardware-stat .sheet').getBoundingClientRect();
               const hardware = document.querySelector('#hardware-stat').getBoundingClientRect();
               const details = [];
               for (const row of rows) {
@@ -228,14 +228,14 @@ class TestPreviewDriver:
                 details.push({focused:document.activeElement === row,
                   text:tooltip?.textContent, bounds:tooltip?.getBoundingClientRect().toJSON(), visible:tooltip && getComputedStyle(tooltip).visibility === 'visible'});
               }
-              return {bounds, bed:bed.toJSON(), hardware:hardware.toJSON(), card:document.querySelector('#stats').getBoundingClientRect().toJSON(), details,
+              return {bounds, temperatures:temperatures.toJSON(), hardware:hardware.toJSON(), card:document.querySelector('#stats').getBoundingClientRect().toJSON(), details,
                 copy:rows.map(e => e.textContent.trim()), viewport:innerWidth};
             })""")
             rows = result['bounds']
             assert len(rows) == 4
             assert all(abs(row['left'] - rows[0]['left']) < 1 for row in rows), 'Colors must form one vertical column'
             assert all(rows[i + 1]['top'] >= rows[i]['bottom'] for i in range(3))
-            assert 36 <= rows[0]['left'] - result['bed']['right'] <= 42, 'Give the bed and column the requested separation'
+            assert 36 <= rows[0]['left'] - result['temperatures']['right'] <= 42, 'Keep the gap between the temperatures and filament column'
             assert 0 <= result['hardware']['right'] - rows[0]['right'] <= 1, 'Fit hardware to its content'
             assert 12 <= result['card']['right'] - rows[0]['right'] <= 24, 'Keep normal outer padding after the colors'
             assert rows[0]['top'] >= result['hardware']['top']
