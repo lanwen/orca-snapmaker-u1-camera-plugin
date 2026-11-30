@@ -1,3 +1,5 @@
+import { JpegPlayback } from './jpeg-playback';
+import { WebRTCPlayback } from './webrtc-playback.svelte';
 import type { HostMessage, OrcaBridge, PrintStats, StatusDelivery } from './types';
 
 type StreamState =
@@ -25,11 +27,9 @@ export class Camera {
   target = $state('Selected printer');
   warning = $state('Set the printer address in plugin Config.');
   imageVisible = $state(false);
-  videoVisible = $state(false);
   videoAvailable = $state(false);
   videoSelected = $state(false);
-  dimensions = $state('');
-  private videoFPS = $state<number | null>(null);
+  private imageDimensions = $state('');
   fps = $state(0);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
@@ -42,15 +42,17 @@ export class Camera {
   streamState: StreamState = $derived(
     this.issueAt === null ? 'live' : this.seconds > 5 ? 'error' : 'waiting',
   );
-  status = $derived(
-    this.issueAt === null
-      ? this.videoVisible && this.videoFPS === null
+  status = $derived.by(() => {
+    if (this.issueAt === null) {
+      const videoFPS = this.webrtc.fps;
+      return this.videoVisible && videoFPS === null
         ? '— FPS'
-        : (this.videoFPS ?? this.fps).toFixed(1) + ' FPS'
-      : this.seconds > 5
-        ? this.issue + ' · ' + this.seconds + 's'
-        : (this.imageVisible ? '' : 'Connecting · ') + this.seconds + 's',
-  );
+        : (videoFPS ?? this.fps).toFixed(1) + ' FPS';
+    }
+    return this.seconds > 5
+      ? this.issue + ' · ' + this.seconds + 's'
+      : (this.imageVisible ? '' : 'Connecting · ') + this.seconds + 's';
+  });
   light = $state<boolean | null>(null);
   lightDisabled = $state(true);
   private lightAt: number | null = null;
@@ -72,21 +74,26 @@ export class Camera {
   );
   private pendingNotice = '';
   private generation = -1;
-  private lastFrame = 0;
-  private frameURL: string | null = null;
-  private peer: RTCPeerConnection | null = null;
-  private videoTime = 0;
-  private videoFrames = 0;
-  private videoFrameRequest: number | null = null;
-  private videoFrameSample: VideoFrameCallbackMetadata | null = null;
-  private videoRecoveryAt: number | null = null;
-  private videoStatsPending = false;
+  private lastSnapshotAt = 0;
+  private readonly jpeg: JpegPlayback;
+  private readonly webrtc: WebRTCPlayback;
 
   constructor(
     private bridge: OrcaBridge,
-    private image: HTMLImageElement,
-    private video: HTMLVideoElement,
-  ) {}
+    image: HTMLImageElement,
+    video: HTMLVideoElement,
+  ) {
+    this.jpeg = new JpegPlayback(image);
+    this.webrtc = new WebRTCPlayback(video);
+  }
+
+  get videoVisible() {
+    return this.webrtc.visible;
+  }
+
+  get dimensions() {
+    return this.videoVisible ? this.webrtc.dimensions : this.imageDimensions;
+  }
 
   private setStats(stats: PrintStats | null = null, unavailable = false) {
     const at = Date.now();
@@ -129,140 +136,47 @@ export class Camera {
     this.noticeAt = null;
   }
 
-  private releaseFrame() {
-    this.image.onload = this.image.onerror = null;
-    if (this.frameURL !== null) URL.revokeObjectURL(this.frameURL);
-    this.frameURL = null;
-  }
-
   private clearImage() {
-    this.releaseFrame();
+    this.jpeg.clear();
     this.imageVisible = false;
-    this.image.removeAttribute('src');
-  }
-
-  private closeVideo() {
-    this.peer?.close();
-    this.peer = null;
-    if (this.videoFrameRequest !== null)
-      this.video.cancelVideoFrameCallback(this.videoFrameRequest);
-    this.videoFrameRequest = this.videoFrameSample = null;
-    if (this.video.srcObject) this.video.srcObject = null;
-    this.videoVisible = false;
-    this.videoFPS = null;
-    this.videoTime = this.videoFrames = 0;
-    this.videoRecoveryAt = null;
-    this.videoStatsPending = false;
   }
 
   private fallBackToImages() {
-    this.closeVideo();
+    this.webrtc.close();
     this.videoSelected = false;
     this.interrupt('Camera not updating');
     this.tick();
   }
 
-  private async recoverVideo(peer: RTCPeerConnection, frameAt: number) {
-    this.videoStatsPending = true;
-    try {
-      const stats = await peer.getStats();
-      const stream = this.video.srcObject;
-      if (this.peer !== peer || this.lastFrame !== frameAt || !stream) return;
-      const receivingVideo = Array.from(stats.values()).some(
-        (stat) =>
-          stat.type === 'inbound-rtp' &&
-          (stat.kind ?? stat.mediaType) === 'video' &&
-          Math.abs(stat.timestamp - stat.lastPacketReceivedTimestamp) < 2000,
-      );
-      if (!receivingVideo) return;
-      this.videoRecoveryAt = Date.now();
-      this.videoFPS = this.videoFrameSample = null;
-      if (!this.video.paused) {
-        // Reattach the live track if the browser stopped presenting it without pausing.
-        this.video.srcObject = null;
-        this.video.srcObject = stream;
-        this.videoTime = this.videoFrames = 0;
-        this.videoVisible = false;
-      }
-      await this.video.play();
-    } catch {
-      // The frame deadline still applies if stats or playback are unavailable.
-    } finally {
-      if (this.peer === peer) this.videoStatsPending = false;
-    }
-  }
-
-  private measureVideoFPS(peer: RTCPeerConnection) {
-    if (typeof this.video.requestVideoFrameCallback !== 'function') return;
-    const sample: VideoFrameRequestCallback = (_, frame) => {
-      if (this.peer !== peer) return;
-      const previous = this.videoFrameSample;
-      if (!previous || frame.presentedFrames < previous.presentedFrames) {
-        this.videoFrameSample = frame;
-      } else {
-        const elapsed = frame.presentationTime - previous.presentationTime;
-        if (elapsed >= 250) {
-          this.videoFPS = ((frame.presentedFrames - previous.presentedFrames) * 1000) / elapsed;
-          this.videoFrameSample = frame;
-        }
-      }
-      this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
-    };
-    this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
-  }
-
-  private async connectVideo(sdp: string) {
+  private connectVideo(sdp: string) {
     const generation = this.generation;
-    let attempt: RTCPeerConnection | null = null;
-    const current = () => this.playing && this.generation === generation && attempt === this.peer;
-    try {
-      const peer = new RTCPeerConnection();
-      this.peer = attempt = peer;
-      this.measureVideoFPS(peer);
-      this.lastFrame = Date.now();
-      peer.addTransceiver('video', { direction: 'recvonly' });
-      peer.ondatachannel = ({ channel }) => {
-        if (channel.label === 'keepalive') channel.onmessage = () => channel.send('pong');
-      };
-      peer.ontrack = ({ track }) => {
-        if (!current() || track.kind !== 'video') return;
-        this.video.srcObject = new MediaStream([track]);
-        this.video.play().catch(() => {
-          if (current()) this.fallBackToImages();
-        });
-      };
-      peer.onconnectionstatechange = () => {
-        if (current() && peer.connectionState === 'failed') this.fallBackToImages();
-      };
-      await peer.setRemoteDescription({ type: 'offer', sdp });
-      await peer.setLocalDescription(await peer.createAnswer());
-      if (!current()) return;
-      const sendAnswer = () => {
-        if (current() && peer.iceGatheringState === 'complete' && peer.localDescription) {
-          peer.onicegatheringstatechange = null;
+    const current = () => this.playing && this.generation === generation && this.videoSelected;
+    void this.webrtc.connect(
+      sdp,
+      (answer) => {
+        if (current()) {
           this.bridge.postMessage({
             type: 'activity',
             active: true,
             playing: true,
             generation,
-            video: peer.localDescription.sdp,
+            video: answer,
           });
         }
-      };
-      peer.onicegatheringstatechange = sendAnswer;
-      sendAnswer();
-    } catch {
-      if (current() && this.videoSelected) this.fallBackToImages();
-    }
+      },
+      () => {
+        if (current()) this.fallBackToImages();
+      },
+    );
   }
 
   stop = () => {
     this.playing = false;
     this.clearImage();
-    this.closeVideo();
+    this.webrtc.close();
     this.videoSelected = false;
     this.videoAvailable = false;
-    this.dimensions = '';
+    this.imageDimensions = '';
     this.issueAt = null;
     this.issue = '';
     this.fps = 0;
@@ -271,11 +185,11 @@ export class Camera {
   play = () => {
     if (document.hidden || !this.supported) return;
     this.playing = true;
-    this.videoSelected = typeof RTCPeerConnection === 'function';
+    this.videoSelected = this.webrtc.supported;
     this.notice = '';
     this.noticeAt = null;
     this.pendingNotice = '';
-    this.lastFrame = Date.now();
+    this.lastSnapshotAt = Date.now();
     this.issueAt = this.now = Date.now();
     this.issue = 'Camera not responding';
     this.tick();
@@ -321,47 +235,25 @@ export class Camera {
       return;
     }
     this.active = true;
-    if (this.peer) {
-      const time = this.video.currentTime;
-      if (time > this.videoTime) {
-        const frames = this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
-        if (
-          (this.videoFrameRequest === null || this.videoFPS === null) &&
-          this.videoVisible &&
-          frames > this.videoFrames &&
-          this.now > this.lastFrame
-        ) {
-          this.videoFPS = ((frames - this.videoFrames) * 1000) / (this.now - this.lastFrame);
-        }
-        this.videoVisible = true;
-        const { videoWidth, videoHeight } = this.video;
-        this.dimensions = videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : '';
-        this.videoTime = time;
-        this.videoFrames = frames;
-        this.videoRecoveryAt = null;
-        this.lastFrame = this.now;
-        this.issueAt = null;
-        this.issue = '';
-      } else if (this.now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) {
-        this.fallBackToImages();
-        return;
-      } else if (this.videoVisible && this.video.srcObject && this.now - this.lastFrame > 1000) {
-        this.interrupt('Camera not updating');
-        if (this.videoRecoveryAt === null && !this.videoStatsPending)
-          void this.recoverVideo(this.peer, this.lastFrame);
-      }
+    const videoSample = this.webrtc.sample(this.now);
+    if (videoSample === 'frame') {
+      this.issueAt = null;
+      this.issue = '';
+    } else if (videoSample === 'failed') {
+      this.fallBackToImages();
+      return;
+    } else if (videoSample === 'stalled') {
+      this.interrupt('Camera not updating');
     }
-    if (this.playing && this.imageVisible && this.now - this.lastFrame > 1000) {
-      this.issueAt ??= this.lastFrame;
+    if (this.playing && this.imageVisible && this.now - this.lastSnapshotAt > 1000) {
+      this.issueAt ??= this.lastSnapshotAt;
       if (!this.issue) this.issue = 'Camera not updating';
     }
     this.bridge.postMessage({
       type: 'activity',
       active: true,
       playing: this.playing,
-      ...(this.playing && typeof RTCPeerConnection === 'function'
-        ? { video: this.videoSelected }
-        : {}),
+      ...(this.playing && this.webrtc.supported ? { video: this.videoSelected } : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
     });
   };
@@ -408,11 +300,11 @@ export class Camera {
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
         this.clearImage();
-        this.closeVideo();
-        this.dimensions = '';
+        this.webrtc.close();
+        this.imageDimensions = '';
         if (data.stream_switch) this.videoSelected = data.stream_switch === 'webrtc';
-        this.lastFrame = this.now = Date.now();
-        this.issueAt = this.playing ? this.lastFrame : null;
+        this.lastSnapshotAt = this.now = Date.now();
+        this.issueAt = this.playing ? this.lastSnapshotAt : null;
         this.issue = this.playing ? 'Camera not responding' : '';
         this.fps = 0;
       }
@@ -472,43 +364,23 @@ export class Camera {
       }
     }
     if (!this.playing) return;
-    if (data.video_offer && this.videoSelected && !this.peer && !this.imageVisible) {
+    if (data.video_offer && this.videoSelected && !this.webrtc.active && !this.imageVisible) {
       this.videoAvailable = true;
-      void this.connectVideo(data.video_offer);
+      this.connectVideo(data.video_offer);
     }
     if (data.image) {
-      if (this.peer) this.closeVideo();
+      if (this.webrtc.active) this.webrtc.close();
       this.videoSelected = false;
       const { generation: frameGeneration, fps = 0, frozen } = data;
-      const acknowledge = () => {
-        if (this.active && this.playing && this.generation === frameGeneration)
-          this.bridge.postMessage({ type: 'frame', generation: frameGeneration });
-      };
-      this.releaseFrame();
-      let url: string;
-      try {
-        const prefix = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(data.image);
-        if (!prefix) throw new Error('Invalid camera image');
-        const bytes = Uint8Array.from(atob(data.image.slice(prefix[0].length)), (c) =>
-          c.charCodeAt(0),
-        );
-        url = URL.createObjectURL(new Blob([bytes], { type: prefix[1] }));
-      } catch {
-        this.clearImage();
-        this.interrupt('Could not display camera image');
-        acknowledge();
-        return;
-      }
-      this.frameURL = url;
-      // Revocable URLs keep WebKit from retaining each frame's encoded data URL.
-      this.image.onload = () => {
-        if (this.frameURL !== url) return;
-        if (this.active && this.playing && this.generation === frameGeneration) {
-          this.lastFrame = Date.now();
+      this.jpeg.show(data.image, (size) => {
+        if (!size) {
+          this.imageVisible = false;
+          this.interrupt('Could not display camera image');
+        } else if (this.active && this.playing && this.generation === frameGeneration) {
+          const { width, height } = size;
+          this.lastSnapshotAt = Date.now();
           this.imageVisible = true;
-          const { naturalWidth, naturalHeight } = this.image;
-          this.dimensions =
-            naturalWidth && naturalHeight ? `${naturalWidth} × ${naturalHeight}` : '';
+          this.imageDimensions = width && height ? `${width} × ${height}` : '';
           this.now = Date.now();
           this.fps = fps;
           if (frozen) this.interrupt('Camera not updating');
@@ -517,16 +389,9 @@ export class Camera {
             this.issue = '';
           }
         }
-        this.releaseFrame();
-        acknowledge();
-      };
-      this.image.onerror = () => {
-        if (this.frameURL !== url) return;
-        this.clearImage();
-        this.interrupt('Could not display camera image');
-        acknowledge();
-      };
-      this.image.src = url;
+        if (this.active && this.playing && this.generation === frameGeneration)
+          this.bridge.postMessage({ type: 'frame', generation: frameGeneration });
+      });
     }
   };
 
@@ -548,7 +413,6 @@ export class Camera {
       window.removeEventListener('pagehide', this.hide);
       window.removeEventListener('error', error);
       this.hide();
-      this.image.onload = this.image.onerror = null;
     };
   }
 }
