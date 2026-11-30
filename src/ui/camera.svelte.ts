@@ -1,6 +1,8 @@
 import { SnapshotPlayback } from './playback/snapshots.svelte';
 import { StreamMode } from './playback/mode';
-import { PlaybackSample, WebRTCPlayback } from './playback/webrtc.svelte';
+import { PlaybackState } from './playback/strategy';
+import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
+import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
 import type { HostMessage, OrcaBridge, PrintStats } from './types';
 
@@ -23,11 +25,8 @@ export class Camera {
   targetUnavailable = $state(false);
   target = $state('Selected printer');
   warning = $state('Set the printer address in plugin Config.');
-  imageVisible = $state(false);
   videoAvailable = $state(false);
-  selectedMode = $state<StreamMode>(StreamMode.Snapshots);
-  private imageDimensions = $state('');
-  fps = $state(0);
+  private mode = $state<StreamMode>(StreamMode.Snapshots);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
   issue = $state('');
@@ -37,11 +36,8 @@ export class Camera {
   private noticeAt: number | null = null;
   streamStatus = $derived.by<{ state: StreamState; text: string }>(() => {
     if (this.issueAt === null) {
-      const videoFPS = this.webrtc.fps;
-      const text =
-        this.videoVisible && videoFPS === null
-          ? '— FPS'
-          : (videoFPS ?? this.fps).toFixed(1) + ' FPS';
+      const { fps } = this.playback;
+      const text = fps === null ? '— FPS' : fps.toFixed(1) + ' FPS';
       return { state: StreamState.Live, text };
     }
     const elapsed = Math.floor((this.now - this.issueAt) / 1000);
@@ -51,7 +47,10 @@ export class Camera {
     }
     return {
       state: StreamState.Waiting,
-      text: this.imageVisible ? seconds : `Connecting · ${seconds}`,
+      text:
+        this.selectedMode === StreamMode.Snapshots && this.streamVisible
+          ? seconds
+          : `Connecting · ${seconds}`,
     };
   });
   light = $state<boolean | null>(null);
@@ -80,34 +79,33 @@ export class Camera {
   });
   private pendingNotice = '';
   private generation = -1;
-  private lastSnapshotAt = 0;
-  private readonly snapshots: SnapshotPlayback;
-  private readonly webrtc: WebRTCPlayback;
+  private readonly strategies: Record<StreamMode, PlaybackStrategy>;
 
   constructor(
     private bridge: OrcaBridge,
-    image: HTMLImageElement,
-    video: HTMLVideoElement,
+    viewport: HTMLElement,
   ) {
-    this.snapshots = new SnapshotPlayback(image);
-    this.webrtc = new WebRTCPlayback(video);
+    this.strategies = {
+      [StreamMode.Snapshots]: new SnapshotPlayback(),
+      [StreamMode.WebRTC]: new WebRTCPlayback(),
+    };
+    viewport.append(...Object.values(this.strategies).map((strategy) => strategy.element));
   }
 
-  get videoVisible() {
-    return this.webrtc.visible;
+  private get playback() {
+    return this.strategies[this.selectedMode];
+  }
+
+  get selectedMode() {
+    return this.mode;
+  }
+
+  get streamVisible() {
+    return this.playback.visible;
   }
 
   get dimensions() {
-    return this.videoVisible ? this.webrtc.dimensions : this.imageDimensions;
-  }
-
-  isStreamVisible(mode: StreamMode): boolean {
-    switch (mode) {
-      case StreamMode.WebRTC:
-        return this.videoVisible;
-      case StreamMode.Snapshots:
-        return this.imageVisible;
-    }
+    return this.playback.dimensions;
   }
 
   private setStats(stats: PrintStats | null = null, unavailable = false) {
@@ -159,53 +157,75 @@ export class Camera {
     this.noticeAt = null;
   }
 
-  private clearImage() {
-    this.snapshots.clear();
-    this.imageVisible = false;
+  private selectPlayback(mode: StreamMode, restart = false) {
+    if (restart || this.selectedMode !== mode) {
+      this.playback.reset();
+      this.mode = mode;
+    }
   }
 
-  private fallBackToImages() {
-    this.webrtc.close();
-    this.selectedMode = StreamMode.Snapshots;
+  private fallBackToSnapshots() {
+    this.selectPlayback(StreamMode.Snapshots);
     this.interrupt('Camera not updating');
     this.tick();
   }
 
-  private connectVideo(sdp: string) {
+  private updatePlayback(update: PlaybackUpdate) {
+    switch (update.state) {
+      case PlaybackState.Live:
+        this.now = update.at;
+        this.issueAt = null;
+        this.issue = '';
+        return;
+      case PlaybackState.Interrupted:
+        if (update.since === undefined) {
+          this.interrupt(update.message);
+        } else {
+          this.issueAt ??= update.since;
+          this.issue ||= update.message;
+        }
+        return;
+      case PlaybackState.Failed:
+        this.fallBackToSnapshots();
+        return;
+      default:
+        throw new Error(`Unexpected playback update ${update satisfies never}`);
+    }
+  }
+
+  private receivePlayback(data: HostMessage) {
+    if (data.image) {
+      // The host can fall back to snapshots before the browser sees a video offer.
+      this.selectPlayback(StreamMode.Snapshots);
+    }
+    const mode = this.selectedMode;
     const generation = this.generation;
-    const current = () =>
-      this.playing && this.generation === generation && this.selectedMode === StreamMode.WebRTC;
-    void this.webrtc.connect(
-      sdp,
-      (answer) => {
-        if (current()) {
-          this.bridge.postMessage({
-            type: 'activity',
-            active: true,
-            playing: true,
-            generation,
-            video: answer,
-          });
+    const isCurrent = () =>
+      this.active && this.playing && this.generation === generation && this.selectedMode === mode;
+    const accepted = this.playback.receive(data, {
+      isCurrent: () => isCurrent() && data.generation === generation,
+      update: (update) => {
+        if (isCurrent()) {
+          this.updatePlayback(update);
         }
       },
-      () => {
-        if (current()) {
-          this.fallBackToImages();
+      reply: (message) => {
+        if (isCurrent() && (message.type !== 'frame' || data.generation === generation)) {
+          this.bridge.postMessage({ ...message, generation });
         }
       },
-    );
+    });
+    if (mode === StreamMode.WebRTC && accepted) {
+      this.videoAvailable = true;
+    }
   }
 
   stop = () => {
     this.playing = false;
-    this.clearImage();
-    this.webrtc.close();
-    this.selectedMode = StreamMode.Snapshots;
+    this.selectPlayback(StreamMode.Snapshots, true);
     this.videoAvailable = false;
-    this.imageDimensions = '';
     this.issueAt = null;
     this.issue = '';
-    this.fps = 0;
   };
 
   play = () => {
@@ -213,11 +233,12 @@ export class Camera {
       return;
     }
     this.playing = true;
-    this.selectedMode = this.webrtc.supported ? StreamMode.WebRTC : StreamMode.Snapshots;
+    this.selectPlayback(
+      this.strategies[StreamMode.WebRTC].supported ? StreamMode.WebRTC : StreamMode.Snapshots,
+    );
     this.notice = '';
     this.noticeAt = null;
     this.pendingNotice = '';
-    this.lastSnapshotAt = Date.now();
     this.issueAt = this.now = Date.now();
     this.issue = 'Camera not responding';
     this.tick();
@@ -269,34 +290,18 @@ export class Camera {
       return;
     }
     this.active = true;
-    const sample = this.webrtc.sample(this.now);
-    switch (sample) {
-      case PlaybackSample.Frame:
-        this.issueAt = null;
-        this.issue = '';
-        break;
-      case PlaybackSample.Failed:
-        this.fallBackToImages();
+    const sample = this.playback.sample(this.now);
+    if (sample) {
+      this.updatePlayback(sample);
+      if (sample.state === PlaybackState.Failed) {
         return;
-      case PlaybackSample.Stalled:
-        this.interrupt('Camera not updating');
-        break;
-      case undefined:
-        break;
-      default:
-        throw new Error(`Unexpected playback sample ${sample satisfies never}`);
-    }
-    if (this.playing && this.imageVisible && this.now - this.lastSnapshotAt > 1000) {
-      this.issueAt ??= this.lastSnapshotAt;
-      if (!this.issue) {
-        this.issue = 'Camera not updating';
       }
     }
     this.bridge.postMessage({
       type: 'activity',
       active: true,
       playing: this.playing,
-      ...(this.playing && this.webrtc.supported
+      ...(this.playing && this.strategies[StreamMode.WebRTC].supported
         ? { video: this.selectedMode === StreamMode.WebRTC }
         : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
@@ -348,16 +353,10 @@ export class Camera {
       }
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
-        this.clearImage();
-        this.webrtc.close();
-        this.imageDimensions = '';
-        if (data.stream_switch) {
-          this.selectedMode = data.stream_switch;
-        }
-        this.lastSnapshotAt = this.now = Date.now();
-        this.issueAt = this.playing ? this.lastSnapshotAt : null;
+        this.selectPlayback(data.stream_switch ?? this.selectedMode, true);
+        this.now = Date.now();
+        this.issueAt = this.playing ? this.now : null;
         this.issue = this.playing ? 'Camera not responding' : '';
-        this.fps = 0;
       }
       this.generation = data.generation;
       this.target = data.target;
@@ -423,43 +422,8 @@ export class Camera {
     if (!this.playing) {
       return;
     }
-    if (
-      data.video_offer &&
-      this.selectedMode === StreamMode.WebRTC &&
-      !this.webrtc.active &&
-      !this.imageVisible
-    ) {
-      this.videoAvailable = true;
-      this.connectVideo(data.video_offer);
-    }
-    if (data.image) {
-      if (this.webrtc.active) {
-        this.webrtc.close();
-      }
-      this.selectedMode = StreamMode.Snapshots;
-      const { generation: frameGeneration, fps = 0, frozen } = data;
-      this.snapshots.show(data.image, (size) => {
-        if (!size) {
-          this.imageVisible = false;
-          this.interrupt('Could not display camera image');
-        } else if (this.active && this.playing && this.generation === frameGeneration) {
-          const { width, height } = size;
-          this.lastSnapshotAt = Date.now();
-          this.imageVisible = true;
-          this.imageDimensions = width && height ? `${width} × ${height}` : '';
-          this.now = Date.now();
-          this.fps = fps;
-          if (frozen) {
-            this.interrupt('Camera not updating');
-          } else {
-            this.issueAt = null;
-            this.issue = '';
-          }
-        }
-        if (this.active && this.playing && this.generation === frameGeneration) {
-          this.bridge.postMessage({ type: 'frame', generation: frameGeneration });
-        }
-      });
+    if (data.image || data.video_offer) {
+      this.receivePlayback(data);
     }
   };
 

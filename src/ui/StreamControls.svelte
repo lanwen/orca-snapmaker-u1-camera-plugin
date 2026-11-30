@@ -33,15 +33,9 @@
   let streamHovered = $state(false);
   let streamPinned = $state(false);
   const streamOpen = $derived(streamHovered || streamPinned);
-  const streamTitle = $derived.by(() => {
-    if (camera?.videoVisible) {
-      return modeDetails[StreamMode.WebRTC].label;
-    }
-    if (camera?.imageVisible) {
-      return modeDetails[StreamMode.Snapshots].label;
-    }
-    return 'Camera stream';
-  });
+  const streamTitle = $derived(
+    camera?.streamVisible ? modeDetails[camera.selectedMode].label : 'Camera stream',
+  );
   const streamStatusPrefix = $derived(
     streamStatusPrefixes[camera?.streamStatus.state ?? StreamState.Waiting],
   );
@@ -130,7 +124,7 @@
           {#each modes as mode (mode)}
             {@const details = modeDetails[mode]}
             {@const selected = camera.selectedMode === mode}
-            {@const visible = camera.isStreamVisible(mode)}
+            {@const visible = selected && camera.streamVisible}
             <button
               type="button"
               aria-label={details.label}
@@ -153,7 +147,7 @@
               <span class="mode-label">
                 <strong>{details.label}</strong>
                 <span>
-                  {#if selected && visible && camera.issueAt !== null}
+                  {#if visible && camera.issueAt !== null}
                     Last image retained while the camera reconnects.
                   {:else}
                     {details.description}
@@ -176,12 +170,12 @@
       {:else}
         <div class="stream-description">
           <strong>{streamTitle}</strong>
-          {#if camera?.imageVisible && camera.issueAt === null && camera.dimensions}
+          {#if camera?.streamVisible && camera.issueAt === null && camera.dimensions}
             <span>{camera.dimensions}</span>
           {/if}
         </div>
         <p>
-          {#if !camera?.imageVisible}
+          {#if !camera?.streamVisible}
             Waiting for camera frames.
           {:else if camera.issueAt === null}
             Individual JPEG frames from the printer.

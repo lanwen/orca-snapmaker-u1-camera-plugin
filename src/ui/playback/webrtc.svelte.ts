@@ -1,12 +1,9 @@
-export const PlaybackSample = {
-  Frame: 'frame', // Playback advanced and the dimensions and FPS can be displayed.
-  Stalled: 'stalled', // The last frame is still displayed while playback recovers.
-  Failed: 'failed', // The frame deadline expired and playback should fall back.
-} as const;
+import type { HostMessage } from '../types';
+import { PlaybackState } from './strategy';
+import type { PlaybackSession, PlaybackStrategy, PlaybackUpdate } from './strategy';
 
-export type PlaybackSample = (typeof PlaybackSample)[keyof typeof PlaybackSample];
-
-export class WebRTCPlayback {
+export class WebRTCPlayback implements PlaybackStrategy {
+  readonly element = document.createElement('video');
   visible = $state(false);
   fps = $state<number | null>(null);
   dimensions = $state('');
@@ -19,27 +16,35 @@ export class WebRTCPlayback {
   private videoRecoveryAt: number | null = null;
   private videoStatsPending = false;
 
-  constructor(private video: HTMLVideoElement) {}
+  constructor() {
+    this.element.defaultMuted = true;
+    this.element.muted = true;
+    this.element.playsInline = true;
+    this.element.setAttribute('aria-hidden', 'true');
+    this.element.style.pointerEvents = 'none';
+    this.setVisible(false);
+  }
 
   get supported() {
     return typeof RTCPeerConnection === 'function';
   }
 
-  get active() {
-    return this.peer !== null;
+  private setVisible(visible: boolean) {
+    this.visible = visible;
+    this.element.style.opacity = visible ? '1' : '0';
   }
 
-  close() {
+  reset() {
     this.peer?.close();
     this.peer = null;
     if (this.videoFrameRequest !== null) {
-      this.video.cancelVideoFrameCallback(this.videoFrameRequest);
+      this.element.cancelVideoFrameCallback(this.videoFrameRequest);
     }
     this.videoFrameRequest = this.videoFrameSample = null;
-    if (this.video.srcObject) {
-      this.video.srcObject = null;
+    if (this.element.srcObject) {
+      this.element.srcObject = null;
     }
-    this.visible = false;
+    this.setVisible(false);
     this.dimensions = '';
     this.fps = null;
     this.videoTime = this.videoFrames = 0;
@@ -51,7 +56,7 @@ export class WebRTCPlayback {
     this.videoStatsPending = true;
     try {
       const stats = await peer.getStats();
-      const stream = this.video.srcObject;
+      const stream = this.element.srcObject;
       if (this.peer !== peer || this.lastFrame !== frameAt || !stream) {
         return;
       }
@@ -66,14 +71,14 @@ export class WebRTCPlayback {
       }
       this.videoRecoveryAt = Date.now();
       this.fps = this.videoFrameSample = null;
-      if (!this.video.paused) {
+      if (!this.element.paused) {
         // Reattach the live track if the browser stopped presenting it without pausing.
-        this.video.srcObject = null;
-        this.video.srcObject = stream;
+        this.element.srcObject = null;
+        this.element.srcObject = stream;
         this.videoTime = this.videoFrames = 0;
-        this.visible = false;
+        this.setVisible(false);
       }
-      await this.video.play();
+      await this.element.play();
     } catch {
       // The frame deadline still applies if stats or playback are unavailable.
     } finally {
@@ -84,7 +89,7 @@ export class WebRTCPlayback {
   }
 
   private measureVideoFPS(peer: RTCPeerConnection) {
-    if (typeof this.video.requestVideoFrameCallback !== 'function') {
+    if (typeof this.element.requestVideoFrameCallback !== 'function') {
       return;
     }
     const sample: VideoFrameRequestCallback = (_, frame) => {
@@ -101,14 +106,27 @@ export class WebRTCPlayback {
           this.videoFrameSample = frame;
         }
       }
-      this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
+      this.videoFrameRequest = this.element.requestVideoFrameCallback(sample);
     };
-    this.videoFrameRequest = this.video.requestVideoFrameCallback(sample);
+    this.videoFrameRequest = this.element.requestVideoFrameCallback(sample);
   }
 
-  async connect(sdp: string, onAnswer: (answer: string) => void, onFailure: () => void) {
+  receive({ video_offer }: HostMessage, session: PlaybackSession) {
+    if (!video_offer || this.peer) {
+      return false;
+    }
+    void this.connect(video_offer, session);
+    return true;
+  }
+
+  private async connect(sdp: string, session: PlaybackSession) {
     let attempt: RTCPeerConnection | null = null;
     const current = () => attempt === this.peer;
+    const fail = () => {
+      if (current()) {
+        session.update({ state: PlaybackState.Failed });
+      }
+    };
     try {
       const peer = new RTCPeerConnection();
       this.peer = attempt = peer;
@@ -124,16 +142,12 @@ export class WebRTCPlayback {
         if (!current() || track.kind !== 'video') {
           return;
         }
-        this.video.srcObject = new MediaStream([track]);
-        this.video.play().catch(() => {
-          if (current()) {
-            onFailure();
-          }
-        });
+        this.element.srcObject = new MediaStream([track]);
+        this.element.play().catch(fail);
       };
       peer.onconnectionstatechange = () => {
-        if (current() && peer.connectionState === 'failed') {
-          onFailure();
+        if (peer.connectionState === 'failed') {
+          fail();
         }
       };
       await peer.setRemoteDescription({ type: 'offer', sdp });
@@ -144,25 +158,28 @@ export class WebRTCPlayback {
       const sendAnswer = () => {
         if (current() && peer.iceGatheringState === 'complete' && peer.localDescription) {
           peer.onicegatheringstatechange = null;
-          onAnswer(peer.localDescription.sdp);
+          session.reply({
+            type: 'activity',
+            active: true,
+            playing: true,
+            video: peer.localDescription.sdp,
+          });
         }
       };
       peer.onicegatheringstatechange = sendAnswer;
       sendAnswer();
     } catch {
-      if (current()) {
-        onFailure();
-      }
+      fail();
     }
   }
 
-  sample(now: number): PlaybackSample | undefined {
+  sample(now: number): PlaybackUpdate | undefined {
     if (!this.peer) {
       return;
     }
-    const time = this.video.currentTime;
+    const time = this.element.currentTime;
     if (time > this.videoTime) {
-      const frames = this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+      const frames = this.element.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
       if (
         (this.videoFrameRequest === null || this.fps === null) &&
         this.visible &&
@@ -171,23 +188,23 @@ export class WebRTCPlayback {
       ) {
         this.fps = ((frames - this.videoFrames) * 1000) / (now - this.lastFrame);
       }
-      this.visible = true;
-      const { videoWidth, videoHeight } = this.video;
+      this.setVisible(true);
+      const { videoWidth, videoHeight } = this.element;
       this.dimensions = videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : '';
       this.videoTime = time;
       this.videoFrames = frames;
       this.videoRecoveryAt = null;
       this.lastFrame = now;
-      return PlaybackSample.Frame;
+      return { state: PlaybackState.Live, at: now };
     }
     if (now - (this.videoRecoveryAt ?? this.lastFrame) > 5000) {
-      return PlaybackSample.Failed;
+      return { state: PlaybackState.Failed };
     }
-    if (this.visible && this.video.srcObject && now - this.lastFrame > 1000) {
+    if (this.visible && this.element.srcObject && now - this.lastFrame > 1000) {
       if (this.videoRecoveryAt === null && !this.videoStatsPending) {
         void this.recoverVideo(this.peer, this.lastFrame);
       }
-      return PlaybackSample.Stalled;
+      return { state: PlaybackState.Interrupted, message: 'Camera not updating' };
     }
   }
 }

@@ -465,7 +465,11 @@ def review(directory, output, states, widths, gifs=False):
                   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 })()""" % json.dumps(state))
                 if state == "camera-webrtc":
-                    client.wait_for("document.querySelector('video.video-visible')?.currentTime > 0 && /[0-9]+[.][0-9] FPS/.test(document.querySelector('#camera').textContent)")
+                    client.wait_for("""(() => {
+                      const video = document.querySelector('video');
+                      return video?.currentTime > 0 && getComputedStyle(video).opacity === '1' &&
+                        /[0-9]+[.][0-9] FPS/.test(document.querySelector('#camera').textContent);
+                    })()""")
                 elif state not in {"connecting", "printer-unavailable", "permission-denied", "config-missing"}:
                     client.wait_for("""(() => {
                       const image = document.querySelector('#image');

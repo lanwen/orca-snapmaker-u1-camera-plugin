@@ -13,8 +13,7 @@
     [StatusDelivery.Retrying]: 'Printer status unavailable. Waiting for a new reading.',
   } satisfies Record<StatusDelivery, string>;
 
-  let image: HTMLImageElement;
-  let video: HTMLVideoElement;
+  let viewport: HTMLDivElement;
   let camera = $state<Camera>();
   const statusRetrying = $derived(camera?.statusDelivery === StatusDelivery.Retrying);
   const statusWaiting = $derived(camera?.statusDelivery === StatusDelivery.Waiting);
@@ -52,20 +51,13 @@
     };
   });
   onMount(() => {
-    camera = new Camera(window.orca, image, video);
+    camera = new Camera(window.orca, viewport);
     return camera.start();
   });
 </script>
 
 <main class="viewer" aria-label="Snapmaker U1 camera">
-  <img bind:this={image} id="image" alt="Snapmaker U1 camera" hidden={!camera?.imageVisible} />
-  <video
-    bind:this={video}
-    class:video-visible={camera?.videoVisible}
-    muted
-    playsinline
-    aria-hidden="true"
-  ></video>
+  <div class="stream-view" bind:this={viewport}></div>
   <header>
     <div>
       <div class="printer-title">
@@ -137,7 +129,7 @@
   </div>
   <div
     id="empty"
-    hidden={!camera?.playing || camera?.imageVisible || camera?.videoVisible}
+    hidden={!camera?.playing || camera?.streamVisible}
     data-retrying={streamRetrying || undefined}
   >
     <div class="connection-pending">
@@ -174,21 +166,16 @@
     isolation: isolate;
     background: #0b0e12;
   }
-  #image,
-  video {
+  .stream-view,
+  .stream-view > :global(*) {
+    position: absolute;
+    inset: 0;
+  }
+  .stream-view > :global(*) {
     width: 100%;
     height: 100%;
     object-fit: contain;
     display: block;
-  }
-  video {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    pointer-events: none;
-  }
-  video.video-visible {
-    opacity: 1;
   }
   header {
     position: absolute;
