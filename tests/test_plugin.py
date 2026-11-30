@@ -774,25 +774,31 @@ class TestClient:
         assert plugin.print_metrics({})['psu_fan'] == {'speed': None, 'rpm': None}
 
     def test_four_toolheads_use_physical_status_and_live_nozzle_sizes(self):
-        status = {"toolhead": {"extruder": "extruder"},
+        status = {"toolhead": {"extruder": "extruder1"},
                   "extruder": {"state": "PARKED", "temperature": 25, "target": 0, "nozzle_diameter": .4},
                   "extruder1": {"state": "ACTIVATE", "temperature": 180, "target": 240, "nozzle_diameter": .6},
                   "extruder2": {"state": "UNKNOWN", "nozzle_diameter": float("nan")},
                   "print_task_config": {"filament_type": ["PLA", "PETG", "NONE"],
-                                        "filament_color_rgba": ["FFFFFFFF", "invalid"],
-                                        "filament_exist": [True, False], "extruder_map_table": [1]}}
+                                        "filament_color_rgba": ["FFFFFFFF", "123456FF", "invalid"],
+                                        "filament_exist": [True, False, True], "extruder_map_table": [1]}}
         result = plugin.print_metrics(status, {"slicer": "OrcaSlicer", "filament_name": "PETG profile", "layer_height": .2})
         assert [tool['state'] for tool in result['tools']] == ['parked', 'connected', 'unknown', 'unavailable']
         assert result['tools'][1]['nozzle_diameter'] == 0.6
         assert result['tools'][1]['heater'] == {'temperature': 180, 'target': 240}
         assert result['tools'][1]['color'] is None
+        assert result['color'] is None
+        assert result['tools'][0]['color'] == '#FFFFFF'
+        assert result['tools'][2]['color'] is None
         assert not result['tools'][1]['filament_present']
         assert result['tools'][1]['material_profile'] == 'PETG profile'
         assert result['tools'][2]['material'] is None
         assert result['tools'][2]['nozzle_diameter'] is None
         assert result['layer_height'] == 0.2
         status["extruder1"]["activating_move"] = True
-        assert plugin.print_metrics(status)['tools'][1]['state'] == 'changing'
+        status["print_task_config"]["filament_exist"][1] = True
+        reloaded = plugin.print_metrics(status)
+        assert reloaded['tools'][1]['state'] == 'changing'
+        assert reloaded['color'] == '#123456'
         empty = plugin.print_metrics({})
         assert len(empty['tools']) == 4
         assert all((tool['state'] == 'unavailable' for tool in empty['tools']))
@@ -873,6 +879,43 @@ class TestClient:
         printer.status()
         printer.refresh_metadata()
         assert printer.status()['stats']['material_profile'] is None
+
+    def test_sliced_profiles_survive_missing_updates_only_within_the_same_print(self):
+        printer = plugin.Printer("http://printer.local")
+        status = estimate_status()
+        status.update({"toolhead": {"extruder": "extruder"},
+                       "print_task_config": {"extruder_map_table": [0, 1]}})
+        first, second = "PLA profile", "PETG profile"
+        printer.http.query_objects = Mock(return_value=status)
+        printer.http.file_metadata = Mock(return_value={
+            "slicer": "OrcaSlicer", "estimated_time": 2081,
+            "filament_name": f'"{first}";"{second}"', "filament_used_mm": [100, 200],
+        })
+        with patch.object(plugin.time, "monotonic", return_value=100) as clock:
+            assert printer.status()["stats"]["material_profile"] is None
+            printer.refresh_metadata()
+            assert printer.status()["stats"]["material_profile"] == first
+
+            mapping = status["print_task_config"].pop("extruder_map_table")
+            status["toolhead"]["extruder"] = "extruder1"
+            status["print_stats"]["state"] = "paused"
+            assert printer.status()["stats"]["material_profile"] == second
+
+            status["print_task_config"]["extruder_map_table"] = mapping
+            clock.return_value = 130
+            printer.http.file_metadata.side_effect = TimeoutError
+            result = printer.status()["stats"]
+            assert result["material_profile"] == second
+            assert result["planned_total"] is None
+            printer.refresh_metadata()
+            assert printer.status()["stats"]["material_profile"] == second
+
+            status["print_task_config"]["extruder_map_table"] = [1, 0]
+            assert printer.status()["stats"]["material_profile"] == first
+
+            status["print_stats"]["total_duration"] = 1
+            status["print_stats"]["state"] = "printing"
+            assert printer.status()["stats"]["material_profile"] is None
 
     def test_print_metrics_missing_or_invalid_values_remain_unknown(self):
         result = plugin.print_metrics({"display_status": {"progress": float("nan")},
