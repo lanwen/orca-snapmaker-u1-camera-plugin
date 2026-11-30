@@ -160,8 +160,11 @@ def screenshot_page(camera=None):
         if fixture["state"] in ("complete", "standby"):
             for tool, present in zip(fixture["tools"], (True, False, True, None)):
                 tool["filament_present"] = present
+                if present is True:
+                    tool["filament_stage"] = "loaded"
             fixture["tools"][2]["color"] = None
         fixture["layer_height"] = .2 if active is not None else None
+    fixtures["standby"]["tools"][0].update(filament_stage="preloaded", material=None, material_vendor=None, color=None)
     fixtures["paused"]["tools"][0].update(filament_present=False, color=None)
     bootstrap = r'''
 <script>

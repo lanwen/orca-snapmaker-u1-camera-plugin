@@ -285,13 +285,20 @@
       {#each tools as tool, id}
         {@const present = tool.state === 'unavailable' ? null : tool.filament_present}
         {@const reportedColor = present === true ? color(tool) : null}
+        {@const filamentStatus =
+          tool.filament_stage === 'preloaded'
+            ? 'In feeder'
+            : tool.filament_stage === 'loaded'
+              ? 'Loaded'
+              : 'Filament detected'}
         {@const description =
           tool.state === 'unavailable'
             ? 'Toolhead unavailable'
             : present === false
               ? 'No filament detected'
               : present === true
-                ? 'Loaded · ' +
+                ? filamentStatus +
+                  ' · ' +
                   material(tool) +
                   (tool.material_vendor ? ' · ' + tool.material_vendor : '') +
                   ' · ' +
