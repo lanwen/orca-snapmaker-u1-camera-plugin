@@ -1,5 +1,22 @@
 <script lang="ts">
   import type { Camera } from './camera.svelte';
+  import { StreamMode } from './playback/mode';
+
+  const modes = Object.values(StreamMode);
+  const modeDetails = {
+    [StreamMode.WebRTC]: {
+      label: 'WebRTC video',
+      description: 'Continuous H.264 video',
+      estimateId: 'webrtc-fps-estimate',
+      estimatedFPS: 25,
+    },
+    [StreamMode.Snapshots]: {
+      label: 'JPEG snapshots',
+      description: 'Individual JPEG frames',
+      estimateId: 'snapshot-fps-estimate',
+      estimatedFPS: 4,
+    },
+  };
 
   let { camera }: { camera: Camera | undefined } = $props();
   let streamTrigger: HTMLButtonElement;
@@ -7,13 +24,25 @@
   let streamHovered = $state(false);
   let streamPinned = $state(false);
   const streamOpen = $derived(streamHovered || streamPinned);
-  const streamTitle = $derived(
-    camera?.videoVisible
-      ? 'WebRTC video'
-      : camera?.imageVisible
-        ? 'JPEG snapshots'
-        : 'Camera stream',
-  );
+  const streamTitle = $derived.by(() => {
+    if (camera?.videoVisible) {
+      return modeDetails[StreamMode.WebRTC].label;
+    }
+    if (camera?.imageVisible) {
+      return modeDetails[StreamMode.Snapshots].label;
+    }
+    return 'Camera stream';
+  });
+  const streamStatusPrefix = $derived.by(() => {
+    switch (camera?.streamState) {
+      case 'live':
+        return 'Live: ';
+      case 'error':
+        return 'Stream error: ';
+      default:
+        return 'Waiting: ';
+    }
+  });
   function closeStreamPanel() {
     streamHovered = streamPinned = false;
   }
@@ -36,8 +65,9 @@
 <svelte:window
   onkeydown={dismissStreamPanel}
   onpointerdown={(event) => {
-    if (streamPinned && !streamTrigger.parentElement?.contains(event.target as Node))
+    if (streamPinned && !streamTrigger.parentElement?.contains(event.target as Node)) {
       closeStreamPanel();
+    }
   }}
 />
 
@@ -49,11 +79,15 @@
     data-open={streamOpen || undefined}
     style:--fps-height={`${streamStatusHeight}px`}
     onpointerenter={(event) => {
-      if (event.pointerType !== 'touch') streamHovered = true;
+      if (event.pointerType !== 'touch') {
+        streamHovered = true;
+      }
     }}
     onpointerleave={() => (streamHovered = false)}
     onfocusout={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) streamPinned = false;
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        streamPinned = false;
+      }
     }}
   >
     <div
@@ -62,15 +96,7 @@
       data-state={camera?.streamState}
       bind:offsetHeight={streamStatusHeight}
     >
-      <span
-        ><span class="sr-only"
-          >{camera?.streamState === 'live'
-            ? 'Live: '
-            : camera?.streamState === 'error'
-              ? 'Stream error: '
-              : 'Waiting: '}</span
-        >{camera?.status ?? ''}</span
-      >
+      <span><span class="sr-only">{streamStatusPrefix}</span>{camera?.status ?? ''}</span>
       <span class="stream-dot" aria-hidden="true"></span>
     </div>
     <button
@@ -81,8 +107,11 @@
       aria-expanded={streamOpen}
       aria-controls="stream-panel"
       onclick={() => {
-        if (streamPinned) closeStreamPanel();
-        else streamPinned = true;
+        if (streamPinned) {
+          closeStreamPanel();
+        } else {
+          streamPinned = true;
+        }
       }}
     ></button>
     <section
@@ -95,21 +124,20 @@
       {#if camera?.videoAvailable}
         <h2 class="stream-heading">Stream mode</h2>
         <div class="stream-modes" role="group" aria-label="Stream mode">
-          {#each [true, false] as videoMode}
-            {@const label = videoMode ? 'WebRTC video' : 'JPEG snapshots'}
-            {@const selected = camera.videoSelected === videoMode}
-            {@const visible = videoMode ? camera.videoVisible : camera.imageVisible}
-            {@const estimateId = videoMode ? 'webrtc-fps-estimate' : 'snapshot-fps-estimate'}
+          {#each modes as mode (mode)}
+            {@const details = modeDetails[mode]}
+            {@const selected = camera.selectedMode === mode}
+            {@const visible = camera.isStreamVisible(mode)}
             <button
               type="button"
-              aria-label={label}
+              aria-label={details.label}
               aria-pressed={selected}
-              aria-describedby={selected ? undefined : estimateId}
-              onclick={() => camera?.switchStream(videoMode)}
+              aria-describedby={selected ? undefined : details.estimateId}
+              onclick={() => camera?.switchStream(mode)}
             >
               <span class="mode-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24">
-                  {#if videoMode}
+                  {#if mode === StreamMode.WebRTC}
                     <rect x="3" y="6" width="13" height="12" rx="2" />
                     <path d="m16 10 5-3v10l-5-3" />
                   {:else}
@@ -120,18 +148,18 @@
                 </svg>
               </span>
               <span class="mode-label">
-                <strong>{label}</strong>
+                <strong>{details.label}</strong>
                 <span>
                   {#if selected && visible && camera.issueAt !== null}
                     Last image retained while the camera reconnects.
                   {:else}
-                    {videoMode ? 'Continuous H.264 video' : 'Individual JPEG frames'}
+                    {details.description}
                   {/if}
                 </span>
               </span>
               <span class="mode-metrics">
                 {#if !selected}
-                  <span id={estimateId}>~{videoMode ? 25 : 4} FPS</span>
+                  <span id={details.estimateId}>~{details.estimatedFPS} FPS</span>
                 {:else if visible && camera.issueAt === null && camera.dimensions}
                   <span>{camera.dimensions}</span>
                 {/if}
@@ -150,11 +178,13 @@
           {/if}
         </div>
         <p>
-          {camera?.imageVisible
-            ? camera.issueAt === null
-              ? 'Individual JPEG frames from the printer.'
-              : 'Last image retained while the camera reconnects.'
-            : 'Waiting for camera frames.'}
+          {#if !camera?.imageVisible}
+            Waiting for camera frames.
+          {:else if camera.issueAt === null}
+            Individual JPEG frames from the printer.
+          {:else}
+            Last image retained while the camera reconnects.
+          {/if}
         </p>
       {/if}
     </section>

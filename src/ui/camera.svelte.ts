@@ -1,4 +1,5 @@
 import { SnapshotPlayback } from './playback/snapshots.svelte';
+import { StreamMode } from './playback/mode';
 import { WebRTCPlayback } from './playback/webrtc.svelte';
 import type { HostMessage, OrcaBridge, PrintStats, StatusDelivery } from './types';
 
@@ -28,7 +29,7 @@ export class Camera {
   warning = $state('Set the printer address in plugin Config.');
   imageVisible = $state(false);
   videoAvailable = $state(false);
-  videoSelected = $state(false);
+  selectedMode = $state<StreamMode>(StreamMode.Snapshots);
   private imageDimensions = $state('');
   fps = $state(0);
   now = $state(Date.now());
@@ -39,19 +40,28 @@ export class Camera {
   statusError = $state('');
   private noticeAt: number | null = null;
   seconds = $derived(this.issueAt === null ? 0 : Math.floor((this.now - this.issueAt) / 1000));
-  streamState: StreamState = $derived(
-    this.issueAt === null ? 'live' : this.seconds > 5 ? 'error' : 'waiting',
-  );
-  status = $derived.by(() => {
+  streamState = $derived.by<StreamState>(() => {
     if (this.issueAt === null) {
-      const videoFPS = this.webrtc.fps;
-      return this.videoVisible && videoFPS === null
-        ? '— FPS'
-        : (videoFPS ?? this.fps).toFixed(1) + ' FPS';
+      return 'live';
     }
-    return this.seconds > 5
-      ? this.issue + ' · ' + this.seconds + 's'
-      : (this.imageVisible ? '' : 'Connecting · ') + this.seconds + 's';
+    return this.seconds > 5 ? 'error' : 'waiting';
+  });
+  status = $derived.by(() => {
+    switch (this.streamState) {
+      case 'live': {
+        const videoFPS = this.webrtc.fps;
+        if (this.videoVisible && videoFPS === null) {
+          return '— FPS';
+        }
+        return (videoFPS ?? this.fps).toFixed(1) + ' FPS';
+      }
+      case 'error':
+        return `${this.issue} · ${this.seconds}s`;
+      case 'waiting': {
+        const seconds = `${this.seconds}s`;
+        return this.imageVisible ? seconds : `Connecting · ${seconds}`;
+      }
+    }
   });
   light = $state<boolean | null>(null);
   lightDisabled = $state(true);
@@ -61,17 +71,22 @@ export class Camera {
   statusInterruptedAt = $state<number | null>(null);
   pauseObservedAt = $state<number | null>(null);
   private active = $state(false);
-  statusDelivery: StatusDelivery | null = $derived(
-    !this.active || this.targetUnavailable
-      ? null
-      : this.stats && this.stats.state !== 'unavailable'
-        ? 'fresh'
-        : this.stats?.state === 'unavailable' ||
-            this.statusError ||
-            this.statusInterruptedAt !== null
-          ? 'retrying'
-          : 'waiting',
-  );
+  statusDelivery = $derived.by<StatusDelivery | null>(() => {
+    if (!this.active || this.targetUnavailable) {
+      return null;
+    }
+    if (this.stats && this.stats.state !== 'unavailable') {
+      return 'fresh';
+    }
+    if (
+      this.stats?.state === 'unavailable' ||
+      this.statusError ||
+      this.statusInterruptedAt !== null
+    ) {
+      return 'retrying';
+    }
+    return 'waiting';
+  });
   private pendingNotice = '';
   private generation = -1;
   private lastSnapshotAt = 0;
@@ -95,6 +110,15 @@ export class Camera {
     return this.videoVisible ? this.webrtc.dimensions : this.imageDimensions;
   }
 
+  isStreamVisible(mode: StreamMode) {
+    switch (mode) {
+      case StreamMode.WebRTC:
+        return this.videoVisible;
+      case StreamMode.Snapshots:
+        return this.imageVisible;
+    }
+  }
+
   private setStats(stats: PrintStats | null = null, unavailable = false) {
     const at = Date.now();
     const previous = this.stats;
@@ -104,14 +128,20 @@ export class Camera {
       at >= this.statsAt &&
       at - this.statsAt < 10000;
     if (stats && stats.state !== 'unavailable') {
-      this.pauseObservedAt =
-        stats.state === 'paused' && continuous
-          ? previous.state === 'paused'
-            ? this.pauseObservedAt
-            : ['printing', 'preparing'].includes(previous.state)
-              ? at
-              : null
-          : null;
+      if (stats.state !== 'paused' || !continuous) {
+        this.pauseObservedAt = null;
+      } else {
+        switch (previous.state) {
+          case 'paused':
+            break;
+          case 'printing':
+          case 'preparing':
+            this.pauseObservedAt = at;
+            break;
+          default:
+            this.pauseObservedAt = null;
+        }
+      }
       this.statusInterruptedAt = null;
       this.statsAt = at;
     } else {
@@ -145,14 +175,15 @@ export class Camera {
 
   private fallBackToImages() {
     this.webrtc.close();
-    this.videoSelected = false;
+    this.selectedMode = StreamMode.Snapshots;
     this.interrupt('Camera not updating');
     this.tick();
   }
 
   private connectVideo(sdp: string) {
     const generation = this.generation;
-    const current = () => this.playing && this.generation === generation && this.videoSelected;
+    const current = () =>
+      this.playing && this.generation === generation && this.selectedMode === StreamMode.WebRTC;
     void this.webrtc.connect(
       sdp,
       (answer) => {
@@ -178,7 +209,7 @@ export class Camera {
     this.playing = false;
     this.clearImage();
     this.webrtc.close();
-    this.videoSelected = false;
+    this.selectedMode = StreamMode.Snapshots;
     this.videoAvailable = false;
     this.imageDimensions = '';
     this.issueAt = null;
@@ -191,7 +222,7 @@ export class Camera {
       return;
     }
     this.playing = true;
-    this.videoSelected = this.webrtc.supported;
+    this.selectedMode = this.webrtc.supported ? StreamMode.WebRTC : StreamMode.Snapshots;
     this.notice = '';
     this.noticeAt = null;
     this.pendingNotice = '';
@@ -201,8 +232,8 @@ export class Camera {
     this.tick();
   };
 
-  switchStream(video: boolean) {
-    if (!this.playing || !this.videoAvailable || video === this.videoSelected || document.hidden) {
+  switchStream(mode: StreamMode) {
+    if (!this.playing || !this.videoAvailable || mode === this.selectedMode || document.hidden) {
       return;
     }
     this.bridge.postMessage({
@@ -210,7 +241,7 @@ export class Camera {
       active: true,
       playing: true,
       generation: this.generation,
-      video: video ? 'webrtc' : 'snapshots',
+      video: mode,
     });
   }
 
@@ -247,15 +278,17 @@ export class Camera {
       return;
     }
     this.active = true;
-    const videoSample = this.webrtc.sample(this.now);
-    if (videoSample === 'frame') {
-      this.issueAt = null;
-      this.issue = '';
-    } else if (videoSample === 'failed') {
-      this.fallBackToImages();
-      return;
-    } else if (videoSample === 'stalled') {
-      this.interrupt('Camera not updating');
+    switch (this.webrtc.sample(this.now)) {
+      case 'frame':
+        this.issueAt = null;
+        this.issue = '';
+        break;
+      case 'failed':
+        this.fallBackToImages();
+        return;
+      case 'stalled':
+        this.interrupt('Camera not updating');
+        break;
     }
     if (this.playing && this.imageVisible && this.now - this.lastSnapshotAt > 1000) {
       this.issueAt ??= this.lastSnapshotAt;
@@ -267,7 +300,9 @@ export class Camera {
       type: 'activity',
       active: true,
       playing: this.playing,
-      ...(this.playing && this.webrtc.supported ? { video: this.videoSelected } : {}),
+      ...(this.playing && this.webrtc.supported
+        ? { video: this.selectedMode === StreamMode.WebRTC }
+        : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
     });
   };
@@ -321,7 +356,7 @@ export class Camera {
         this.webrtc.close();
         this.imageDimensions = '';
         if (data.stream_switch) {
-          this.videoSelected = data.stream_switch === 'webrtc';
+          this.selectedMode = data.stream_switch;
         }
         this.lastSnapshotAt = this.now = Date.now();
         this.issueAt = this.playing ? this.lastSnapshotAt : null;
@@ -392,7 +427,12 @@ export class Camera {
     if (!this.playing) {
       return;
     }
-    if (data.video_offer && this.videoSelected && !this.webrtc.active && !this.imageVisible) {
+    if (
+      data.video_offer &&
+      this.selectedMode === StreamMode.WebRTC &&
+      !this.webrtc.active &&
+      !this.imageVisible
+    ) {
       this.videoAvailable = true;
       this.connectVideo(data.video_offer);
     }
@@ -400,7 +440,7 @@ export class Camera {
       if (this.webrtc.active) {
         this.webrtc.close();
       }
-      this.videoSelected = false;
+      this.selectedMode = StreamMode.Snapshots;
       const { generation: frameGeneration, fps = 0, frozen } = data;
       this.snapshots.show(data.image, (size) => {
         if (!size) {

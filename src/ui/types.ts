@@ -1,3 +1,5 @@
+import type { StreamMode } from './playback/mode';
+
 export type StatusDelivery =
   | 'waiting' // No successful reading or failed update in this session yet.
   | 'fresh' // Current readings arrived within the status expiry window.
@@ -80,7 +82,7 @@ export interface HostMessage {
   failed?: boolean;
   image?: string;
   video_offer?: string;
-  stream_switch?: 'webrtc' | 'snapshots';
+  stream_switch?: StreamMode;
 }
 
 export interface OrcaBridge {
