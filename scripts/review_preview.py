@@ -229,6 +229,13 @@ def check_toolheads(client):
         stats.bed = {temperature:45, target:60};
         await update(stats);
         checkTemperatures();
+        const cavity = root.querySelector('#cavity-value')?.parentElement.getBoundingClientRect();
+        const bedDivider = root.querySelector('.bed-temperature').getBoundingClientRect();
+        const toolTemperature = root.querySelector('.current-temperature .temperature-current').getBoundingClientRect();
+        if (!cavity || cavity.left <= bedDivider.right + 5 || cavity.right >= toolTemperature.left ||
+            Math.abs(id < 2 ? cavity.bottom - bedDivider.bottom : cavity.top - bedDivider.top) > 1) {
+          errors.push('Cavity temperature does not align with the divider for toolhead ' + (id + 1));
+        }
         if (root.querySelector('.chosen .index-tab')?.dataset.tool !== String(id)) errors.push('Wrong active tab');
         for (const dot of root.querySelectorAll('.head-state.dot')) {
           const bounds = dot.getBoundingClientRect();

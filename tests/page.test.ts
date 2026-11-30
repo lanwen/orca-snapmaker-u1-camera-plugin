@@ -1025,6 +1025,25 @@ test('a known heater target is shown without inventing a current temperature', (
   assert.equal(visible(field('hotend-value')), false);
 });
 
+test('the cavity shows only its current sensor reading in degrees Celsius', () => {
+  selectPrinter();
+  const temperature = 31.6;
+  for (const state of ['printing', 'standby', 'complete']) {
+    publish({ generation: 1, stats: { ...metrics, state, cavity_temperature: temperature } });
+    assert.equal(field('cavity-label').textContent, 'Cavity');
+    assert.equal(field('cavity-value').textContent?.trim(), Math.round(temperature) + ' °C');
+    assert.equal(visible(field('cavity-value')), true);
+  }
+  for (const cavity_temperature of [null, undefined, NaN, Infinity]) {
+    publish({ generation: 1, stats: { ...metrics, cavity_temperature } });
+    assert.equal(document.getElementById('cavity-label'), null);
+    assert.equal(document.getElementById('cavity-value'), null);
+    assert.equal(visible(field('bed-value')), true);
+  }
+  publish({ generation: 1, stats: { state: 'unavailable', cavity_temperature: temperature } });
+  assert.equal(document.getElementById('cavity-value'), null);
+});
+
 test('light toggles are host-confirmed and work without starting playback', () => {
   selectPrinter();
   publish({ generation: 1, light: false });

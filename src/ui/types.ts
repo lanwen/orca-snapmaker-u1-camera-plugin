@@ -60,6 +60,7 @@ export interface PrintStats {
   material_profile?: string | null;
   color?: string;
   bed?: Heater;
+  cavity_temperature?: number | null;
   hotend?: Heater;
 }
 

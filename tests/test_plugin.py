@@ -507,6 +507,21 @@ class TestClient:
         assert result['light']
         assert result['stats']['progress'] is None
 
+    def test_cavity_temperature_uses_the_current_sensor_reading(self, http_endpoint, monkeypatch):
+        printer = plugin.Printer(http_endpoint)
+        sensor = "temperature_sensor cavity"
+        status = {"print_stats": {"state": "standby"}, "heater_bed": {"temperature": 24}}
+        for reading, expected in [({"temperature": 31.6}, 31.6), ({"temperature": -2.5}, -2.5),
+                                  ({"temperature": True}, None), ({"temperature": "31.6"}, None),
+                                  ({"temperature": None}, None), ({}, None)]:
+            monkeypatch.setattr(Endpoint, "status_body", json.dumps({
+                "result": {"status": {**status, **({sensor: reading} if reading else {})}},
+            }).encode())
+            stats = printer.status()["stats"]
+            assert "temperature_sensor%20cavity=temperature" in Endpoint.requests[-1][0].split("?")[1].split("&")
+            assert stats["cavity_temperature"] == expected
+            assert stats["bed"] == status["heater_bed"]
+
 
     @pytest.mark.parametrize('layer,phase', [
         pytest.param(0, 'preparing', id='preparing-layer-zero'),
