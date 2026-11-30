@@ -1,6 +1,5 @@
-import type { HostMessage } from '../types';
 import { PlaybackState } from './strategy';
-import type { PlaybackSession, PlaybackStrategy, PlaybackUpdate } from './strategy';
+import type { PlaybackStrategy, PlaybackUpdate } from './strategy';
 
 export class WebRTCPlayback implements PlaybackStrategy {
   readonly element = document.createElement('video');
@@ -35,8 +34,9 @@ export class WebRTCPlayback implements PlaybackStrategy {
   }
 
   reset() {
-    this.peer?.close();
+    const peer = this.peer;
     this.peer = null;
+    peer?.close();
     if (this.videoFrameRequest !== null) {
       this.element.cancelVideoFrameCallback(this.videoFrameRequest);
     }
@@ -111,20 +111,15 @@ export class WebRTCPlayback implements PlaybackStrategy {
     this.videoFrameRequest = this.element.requestVideoFrameCallback(sample);
   }
 
-  receive({ video_offer }: HostMessage, session: PlaybackSession) {
-    if (!video_offer || this.peer) {
-      return false;
+  async connect(sdp: string, onAnswer: (sdp: string) => void, onFailure: () => void) {
+    if (this.peer) {
+      return;
     }
-    void this.connect(video_offer, session);
-    return true;
-  }
-
-  private async connect(sdp: string, session: PlaybackSession) {
     let attempt: RTCPeerConnection | null = null;
     const current = () => attempt === this.peer;
     const fail = () => {
       if (current()) {
-        session.update({ state: PlaybackState.Failed });
+        onFailure();
       }
     };
     try {
@@ -158,12 +153,7 @@ export class WebRTCPlayback implements PlaybackStrategy {
       const sendAnswer = () => {
         if (current() && peer.iceGatheringState === 'complete' && peer.localDescription) {
           peer.onicegatheringstatechange = null;
-          session.reply({
-            type: 'activity',
-            active: true,
-            playing: true,
-            video: peer.localDescription.sdp,
-          });
+          onAnswer(peer.localDescription.sdp);
         }
       };
       peer.onicegatheringstatechange = sendAnswer;

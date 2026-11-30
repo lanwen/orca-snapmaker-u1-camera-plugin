@@ -92,20 +92,22 @@ export interface HostMessage {
   light_error?: string;
   failed?: boolean;
   image?: string;
-  video_offer?: string;
-  stream_switch?: StreamMode;
+  sdp?: string;
+  mode?: StreamMode;
+  stream_switch?: true;
 }
+
+type PageMessage =
+  | { type: 'activity'; active: true; playing: boolean; generation?: number; mode?: StreamMode }
+  | { type: 'activity'; active: false; generation?: number }
+  | { type: 'light'; enabled: boolean; generation: number }
+  | { type: 'frame' | 'video_failed'; generation: number }
+  | { type: 'video_answer'; sdp: string; generation: number }
+  | { type: 'stream_mode'; mode: StreamMode; generation: number };
 
 export interface OrcaBridge {
   onMessage(callback: (message: HostMessage) => void): void;
-  postMessage(message: {
-    type: string;
-    active?: boolean;
-    playing?: boolean;
-    video?: boolean | string;
-    enabled?: boolean;
-    generation?: number;
-  }): void;
+  postMessage(message: PageMessage): void;
 }
 
 declare global {

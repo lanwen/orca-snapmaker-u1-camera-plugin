@@ -79,16 +79,15 @@ export class Camera {
   });
   private pendingNotice = '';
   private generation = -1;
-  private readonly strategies: Record<StreamMode, PlaybackStrategy>;
+  private readonly strategies = {
+    [StreamMode.Snapshots]: new SnapshotPlayback(),
+    [StreamMode.WebRTC]: new WebRTCPlayback(),
+  } satisfies Record<StreamMode, PlaybackStrategy>;
 
   constructor(
     private bridge: OrcaBridge,
     viewport: HTMLElement,
   ) {
-    this.strategies = {
-      [StreamMode.Snapshots]: new SnapshotPlayback(),
-      [StreamMode.WebRTC]: new WebRTCPlayback(),
-    };
     viewport.append(...Object.values(this.strategies).map((strategy) => strategy.element));
   }
 
@@ -164,10 +163,10 @@ export class Camera {
     }
   }
 
-  private fallBackToSnapshots() {
-    this.selectPlayback(StreamMode.Snapshots);
+  private requestSnapshotFallback() {
+    this.playback.reset();
     this.interrupt('Camera not updating');
-    this.tick();
+    this.bridge.postMessage({ type: 'video_failed', generation: this.generation });
   }
 
   private updatePlayback(update: PlaybackUpdate) {
@@ -186,37 +185,10 @@ export class Camera {
         }
         return;
       case PlaybackState.Failed:
-        this.fallBackToSnapshots();
+        this.requestSnapshotFallback();
         return;
       default:
         throw new Error(`Unexpected playback update ${update satisfies never}`);
-    }
-  }
-
-  private receivePlayback(data: HostMessage) {
-    if (data.image) {
-      // The host can fall back to snapshots before the browser sees a video offer.
-      this.selectPlayback(StreamMode.Snapshots);
-    }
-    const mode = this.selectedMode;
-    const generation = this.generation;
-    const isCurrent = () =>
-      this.active && this.playing && this.generation === generation && this.selectedMode === mode;
-    const accepted = this.playback.receive(data, {
-      isCurrent: () => isCurrent() && data.generation === generation,
-      update: (update) => {
-        if (isCurrent()) {
-          this.updatePlayback(update);
-        }
-      },
-      reply: (message) => {
-        if (isCurrent() && (message.type !== 'frame' || data.generation === generation)) {
-          this.bridge.postMessage({ ...message, generation });
-        }
-      },
-    });
-    if (mode === StreamMode.WebRTC && accepted) {
-      this.videoAvailable = true;
     }
   }
 
@@ -249,11 +221,9 @@ export class Camera {
       return;
     }
     this.bridge.postMessage({
-      type: 'activity',
-      active: true,
-      playing: true,
+      type: 'stream_mode',
       generation: this.generation,
-      video: mode,
+      mode,
     });
   }
 
@@ -293,16 +263,13 @@ export class Camera {
     const sample = this.playback.sample(this.now);
     if (sample) {
       this.updatePlayback(sample);
-      if (sample.state === PlaybackState.Failed) {
-        return;
-      }
     }
     this.bridge.postMessage({
       type: 'activity',
       active: true,
       playing: this.playing,
       ...(this.playing && this.strategies[StreamMode.WebRTC].supported
-        ? { video: this.selectedMode === StreamMode.WebRTC }
+        ? { mode: this.selectedMode }
         : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
     });
@@ -353,7 +320,7 @@ export class Camera {
       }
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
-        this.selectPlayback(data.stream_switch ?? this.selectedMode, true);
+        this.selectPlayback(data.mode ?? this.selectedMode, true);
         this.now = Date.now();
         this.issueAt = this.playing ? this.now : null;
         this.issue = this.playing ? 'Camera not responding' : '';
@@ -419,11 +386,26 @@ export class Camera {
         this.pendingNotice = data.camera.replace(/\.$/, '');
       }
     }
-    if (!this.playing) {
+    const { generation, type, mode, sdp, image, fps, frozen } = data;
+    if (!this.playing || generation === undefined) {
       return;
     }
-    if (data.image || data.video_offer) {
-      this.receivePlayback(data);
+    if (type === 'stream_mode' && mode) {
+      this.selectPlayback(mode);
+      return;
+    }
+    if (this.selectedMode === StreamMode.WebRTC && type === 'video_offer' && sdp) {
+      this.videoAvailable = true;
+      void this.strategies[StreamMode.WebRTC].connect(
+        sdp,
+        (sdp) => this.bridge.postMessage({ type: 'video_answer', generation, sdp }),
+        () => this.requestSnapshotFallback(),
+      );
+    } else if (this.selectedMode === StreamMode.Snapshots && image) {
+      this.strategies[StreamMode.Snapshots].show({ image, fps, frozen }, (update) => {
+        this.updatePlayback(update);
+        this.bridge.postMessage({ type: 'frame', generation });
+      });
     }
   };
 

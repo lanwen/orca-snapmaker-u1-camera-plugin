@@ -229,8 +229,8 @@ function selectCameraMode(mode) {
   screenshotMode = mode;
   screenshotVideoStarted = mode === 'webrtc' ? performance.now() : null;
   const generation = ++screenshotGeneration;
-  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:mode});
-  if (mode === 'webrtc') screenshotHandler({generation, video_offer:'v=0'});
+  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:true, mode});
+  if (mode === 'webrtc') screenshotHandler({type:'video_offer', generation, sdp:'v=0'});
 }
 function publishScreenshot() {
   const changed = screenshotAppliedState !== screenshotState;
@@ -271,6 +271,9 @@ function publishScreenshot() {
   const offline = screenshotState === 'printer-unavailable';
   screenshotHandler({type:'target', generation, target:screenshotState === 'status-retrying'
     ? 'Workshop printer with a long preset name · printer.example.invalid' : 'Workshop · Snapmaker U1'});
+  if (screenshotPlaying && !screenshotMode) {
+    screenshotHandler({type:'stream_mode', generation, mode:'snapshots'});
+  }
   const statusPreview = screenshotState.startsWith('status-');
   if (changed && ['status-retrying', 'status-expired', 'status-recovered', 'paused-observed'].includes(screenshotState)) {
     screenshotHandler({generation, stats:screenshotFixtures.printing, light:true});
@@ -363,12 +366,21 @@ window.orca = {
       if (!screenshotPlaying) {
         screenshotMode = undefined;
         screenshotVideoStarted = null;
-      } else if (cameraModes[screenshotState] && message.generation === screenshotGeneration
-        && ['webrtc', 'snapshots'].includes(message.video) && message.video !== screenshotMode) {
-        screenshotState = screenshotAppliedState = 'camera-' + message.video;
-        savePreviewState();
-        selectCameraMode(message.video);
       }
+      publishScreenshot();
+    }
+    if (message.type === 'stream_mode' && screenshotPlaying && cameraModes[screenshotState]
+      && message.generation === screenshotGeneration && message.mode !== screenshotMode) {
+      screenshotState = screenshotAppliedState = 'camera-' + message.mode;
+      savePreviewState();
+      selectCameraMode(message.mode);
+      publishScreenshot();
+    }
+    if (message.type === 'video_failed' && message.generation === screenshotGeneration
+      && screenshotMode === 'webrtc') {
+      screenshotMode = 'snapshots';
+      screenshotVideoStarted = null;
+      screenshotHandler({type:'stream_mode', generation:screenshotGeneration, mode:screenshotMode});
       publishScreenshot();
     }
     if (message.type === 'light') { screenshotLight = message.enabled; if (!screenshotSuspended) publishScreenshot(); }

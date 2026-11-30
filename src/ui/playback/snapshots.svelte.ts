@@ -1,6 +1,7 @@
-import type { HostMessage } from '../types';
 import { PlaybackState } from './strategy';
-import type { PlaybackSession, PlaybackStrategy, PlaybackUpdate } from './strategy';
+import type { PlaybackStrategy, PlaybackUpdate } from './strategy';
+
+type SnapshotFrame = { image: string; fps?: number; frozen?: boolean };
 
 export class SnapshotPlayback implements PlaybackStrategy {
   readonly element = document.createElement('img');
@@ -34,18 +35,14 @@ export class SnapshotPlayback implements PlaybackStrategy {
     this.fps = this.lastFrame = 0;
   }
 
-  receive({ image, fps = 0, frozen }: HostMessage, session: PlaybackSession) {
-    if (!image) {
-      return false;
-    }
+  show({ image, fps = 0, frozen }: SnapshotFrame, settled: (update: PlaybackUpdate) => void) {
     this.releaseFrame();
     const failed = () => {
       this.reset();
-      session.update({
+      settled({
         state: PlaybackState.Interrupted,
         message: 'Could not display camera image',
       });
-      session.reply({ type: 'frame' });
     };
     let url: string;
     try {
@@ -57,7 +54,7 @@ export class SnapshotPlayback implements PlaybackStrategy {
       url = URL.createObjectURL(new Blob([bytes], { type: prefix[1] }));
     } catch {
       failed();
-      return true;
+      return;
     }
     this.frameURL = url;
     // Revocable URLs keep WebKit from retaining each frame's encoded data URL.
@@ -66,9 +63,6 @@ export class SnapshotPlayback implements PlaybackStrategy {
         return;
       }
       this.releaseFrame();
-      if (!session.isCurrent()) {
-        return;
-      }
       const { naturalWidth: width, naturalHeight: height } = this.element;
       this.lastFrame = Date.now();
       this.element.hidden = false;
@@ -76,11 +70,10 @@ export class SnapshotPlayback implements PlaybackStrategy {
       this.dimensions = width && height ? `${width} × ${height}` : '';
       this.fps = fps;
       if (frozen) {
-        session.update({ state: PlaybackState.Interrupted, message: 'Camera not updating' });
+        settled({ state: PlaybackState.Interrupted, message: 'Camera not updating' });
       } else {
-        session.update({ state: PlaybackState.Live, at: this.lastFrame });
+        settled({ state: PlaybackState.Live, at: this.lastFrame });
       }
-      session.reply({ type: 'frame' });
     };
     this.element.onerror = () => {
       if (this.frameURL !== url) {
@@ -89,7 +82,6 @@ export class SnapshotPlayback implements PlaybackStrategy {
       failed();
     };
     this.element.src = url;
-    return true;
   }
 
   sample(now: number): PlaybackUpdate | undefined {

@@ -18,12 +18,16 @@ window.orca = {
     }
     if ((message.type === 'activity' && message.active) || message.type === 'light') {
       receive({ type: 'target', generation: 1, target: 'Workshop · Snapmaker U1' });
+      const playing = message.type === 'activity' && message.playing;
+      if (playing) {
+        receive({ type: 'stream_mode', generation: 1, mode: 'snapshots' });
+      }
       receive({
         generation: 1,
         light,
         fps: 4.4,
         frozen: false,
-        image: message.playing ? image : undefined,
+        image: playing ? image : undefined,
         stats: {
           state: 'printing',
           phase: 'printing',
