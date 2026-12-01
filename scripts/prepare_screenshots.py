@@ -29,6 +29,7 @@ PREVIEW_LABELS = {
     "cancelled": "Cancelled",  # Stopped job with partial progress.
     "error": "Error",  # Failed print with retained measurements.
     "standby": "Standby",  # Idle printer with current temperatures.
+    "standby-no-nozzle": "Standby without nozzle temperature",  # No toolhead reports a current reading.
     "unavailable": "Status unavailable",  # Missing printer status, independent of the camera.
     "status-waiting": "Waiting for status",  # Video before the first printer reading.
     "status-retrying": "Status retry after success",  # Elapsed time in the current failed-status interruption.
@@ -130,6 +131,7 @@ def screenshot_page(camera=None):
     fixtures["standby"] = {"state": "standby", "bed": {"temperature": 24, "target": 0},
                            "cavity_temperature": 24,
                            "hotend": {"temperature": 25, "target": 0}}
+    fixtures["standby-no-nozzle"] = dict(fixtures["standby"], hotend={})
     fixtures["unavailable"] = {"state": "unavailable"}
     for state in ("status-waiting", "status-retrying", "status-no-success", "status-expired"):
         fixtures[state] = {"state": "unavailable"}
@@ -167,6 +169,7 @@ def screenshot_page(camera=None):
             fixture["tools"][2]["color"] = None
         fixture["layer_height"] = .2 if active is not None else None
     fixtures["standby"]["tools"][0].update(filament_stage="preloaded", material=None, material_vendor=None, color=None)
+    fixtures["standby"]["tools"][2].update(state="connected", heater=fixtures["standby"]["hotend"])
     fixtures["paused"]["tools"][0].update(filament_present=False, color=None)
     fixtures["paused"]["tools"][2].update(filament_present=True, filament_stage="preloaded")
     bootstrap = r'''
