@@ -147,7 +147,13 @@ def browser():
             ], stdout=log, stderr=log, start_new_session=os.name == "posix")
             port_file = Path(profile) / "DevToolsActivePort"
             deadline = time.monotonic() + BROWSER_STARTUP_TIMEOUT
-            while not port_file.exists():
+            while True:
+                try:
+                    port, separator, _ = port_file.read_text().partition("\n")
+                    if separator and port.isdecimal():
+                        break
+                except FileNotFoundError:
+                    pass
                 exit_code = process.poll()
                 if exit_code is not None or time.monotonic() >= deadline:
                     log.seek(0)
@@ -155,7 +161,6 @@ def browser():
                     raise RuntimeError(f"Chrome failed to start ({executable}; {reason}): " +
                                        log.read().decode(errors="replace")[-2000:])
                 time.sleep(.05)
-            port = int(port_file.read_text().splitlines()[0])
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=10) as response:
                 tabs = json.load(response)

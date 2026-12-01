@@ -535,6 +535,14 @@ class TestBrowserCleanup:
             state.stop.assert_called_once_with(state.launch.return_value, None)
             assert not profile.exists()
 
+    @pytest.mark.parametrize('initial', ['', '12'], ids=['empty', 'partial'])
+    def test_browser_waits_for_a_complete_devtools_port(self, tmp_path, initial):
+        (tmp_path / 'DevToolsActivePort').write_text(initial)
+        with self.fake_startup(tmp_path, ready_at=.1) as state:
+            with browser():
+                assert state.elapsed >= .1
+                state.connect.assert_called_once()
+
     def test_browser_exit_reports_executable_return_code_and_output(self, tmp_path):
         directory = str(tmp_path)
         with patch.object(review_preview.tempfile, 'mkdtemp', return_value=directory), patch.object(review_preview, 'find_browser', return_value='/usr/bin/google-chrome'), patch.object(review_preview.subprocess, 'Popen') as launch, patch.object(review_preview, '_stop_browser') as stop, patch.object(review_preview, '_remove_profile') as remove, patch.object(review_preview.time, 'monotonic', return_value=0), patch.object(review_preview.time, 'sleep') as pause:
