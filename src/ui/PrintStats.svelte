@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Fan, Heater, PrintStats } from './types';
+  import type { Heater, PrintStats } from './types';
   import { selectTool } from './tool-selection';
-  import FanIcon from './FanIcon.svelte';
+  import FanIslands from './FanIslands.svelte';
   import FanSpeed from './FanSpeed.svelte';
   import Toolheads from './Toolheads.svelte';
   import PrintState from './PrintState.svelte';
@@ -9,11 +9,15 @@
     stats,
     receivedAt,
     statusError = '',
-  }: { stats: PrintStats | null; receivedAt: number; statusError?: string } = $props();
+    showFanIslands = true,
+  }: {
+    stats: PrintStats | null;
+    receivedAt: number;
+    statusError?: string;
+    showFanIslands?: boolean;
+  } = $props();
   const number = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;
-  const reportedFan = (fan?: Fan) =>
-    (number(fan?.speed) && fan.speed <= 1) || (number(fan?.rpm) && Math.round(fan.rpm) > 0);
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
   function duration(value: unknown, estimate = false) {
     if (!number(value)) {
@@ -201,25 +205,7 @@
   data-state={printState}
 >
   <h2 id="stats-title">Print statistics</h2>
-  {#if activePrint && [stats?.psu_fan, stats?.hotend_fan, stats?.exhaust_fan, stats?.circulation_fan].some(reportedFan)}
-    <div class="fan-islands" aria-label="Additional cooling fans">
-      {#if reportedFan(stats?.psu_fan)}<dl class="fan-island">
-          <FanIcon size={12} /><FanSpeed label="PSU" value={stats?.psu_fan} />
-        </dl>{/if}
-      {#if reportedFan(stats?.hotend_fan)}<dl class="fan-island">
-          <FanIcon size={12} /><FanSpeed label="Hotend" value={stats?.hotend_fan} />
-        </dl>{/if}
-      {#if [stats?.exhaust_fan, stats?.circulation_fan].some(reportedFan)}<div
-          class="fan-island cover-island"
-          role="group"
-          aria-label="Top cover fans"
-        >
-          <FanIcon size={12} /><span>Top cover</span>
-          <dl><FanSpeed label="Exhaust" value={stats?.exhaust_fan} /></dl>
-          <dl><FanSpeed label="Circulation" value={stats?.circulation_fan} /></dl>
-        </div>{/if}
-    </div>
-  {/if}
+  {#if showFanIslands}<FanIslands {stats} />{/if}
   <div class="stats-gauge">
     <PrintState id="stats-state" {stats} />
     <div class="stats-primary">
@@ -336,7 +322,6 @@
   #stats {
     position: relative;
     isolation: isolate;
-    grid-column: 1;
     display: grid;
     grid-template-columns: 146px minmax(0, 1fr) 360px;
     gap: 18px;
@@ -351,19 +336,23 @@
     line-height: 1.2;
     text-shadow: 0 1px 4px #0009;
   }
-  #stats::before,
-  .fan-islands::before {
+  #stats::before {
     content: '';
     position: absolute;
     inset: -8px;
     z-index: -1;
   }
-  #stats:hover,
-  #stats:focus-within {
-    border-color: #ffffff26;
+  #stats:is(:hover, :focus-within)::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border: 1px solid #ffffff26;
+    border-radius: inherit;
     background: #111820e8;
     box-shadow: 0 8px 32px #0003;
     backdrop-filter: blur(18px);
+    pointer-events: none;
   }
   #stats:focus-visible {
     outline: 2px solid #7abaff;
@@ -605,47 +594,6 @@
     font-size: 8px;
     line-height: 10px;
   }
-  .fan-islands {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: stretch;
-    gap: 6px;
-    width: max-content;
-    max-width: min(calc(100% - 32px), calc(100vw - 68px));
-  }
-  .fan-island {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    padding: 7px 6px;
-    border: 1px solid transparent;
-    border-radius: 10px;
-    background: transparent;
-  }
-  .fan-island:hover,
-  .fan-island:focus-within {
-    border-color: #ffffff26;
-    background: #111820e8;
-    box-shadow: 0 4px 16px #0003;
-    backdrop-filter: blur(18px);
-  }
-  .cover-island {
-    gap: 8px;
-  }
-  .cover-island dl {
-    margin: 0;
-  }
-  .cover-island > span {
-    color: #a7b5c2;
-    font-size: 8px;
-    line-height: 10px;
-    max-width: 24px;
-  }
   .heater-temperature {
     display: grid;
     grid-template-rows: 10px 16px 10px;
@@ -696,21 +644,107 @@
       grid-template-columns: 146px 319px max-content;
     }
   }
-  @media (max-width: 850px) {
+  @media (max-width: 1080px), (max-height: 550px) {
     #stats {
-      width: 480px;
-      grid-template-columns: 120px minmax(0, 1fr);
-      gap: 12px;
+      width: 660px;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      grid-template-rows: auto auto;
+      column-gap: 16px;
+      row-gap: 4px;
+      padding: 10px 12px;
+      text-shadow:
+        0 1px 3px #000,
+        0 0 8px #000;
+    }
+    .stats-gauge,
+    #stats:is([data-state='standby'], [data-state='unavailable']) .stats-gauge {
+      grid-area: 1 / 1;
+      grid-template-rows: auto;
+    }
+    #stats :global(#stats-state) {
+      display: none;
+    }
+    .stats-primary {
+      grid-row: 1;
+    }
+    #stats:not([data-state='standby'], [data-state='unavailable']) .stats-primary {
+      min-height: 40px;
+    }
+    #progress-value {
+      font-size: 39px;
+    }
+    #stats[data-state='preparing'] #stats-message {
+      font-size: 13px;
+    }
+    .stats-journey {
+      grid-area: 2 / 1;
+      grid-template-rows: minmax(17px, auto) 4px 16px;
+      gap: 4px;
+      margin-top: 4px;
+      border-left: 0;
+      padding-left: 0;
+    }
+    #remaining-stat,
+    #plan-stat,
+    #layers-stat {
+      align-self: center;
+    }
+    #remaining-stat,
+    #plan-stat {
+      align-items: center;
+      line-height: 1;
+    }
+    #remaining-value,
+    #plan-value {
+      font-size: 12px;
+      letter-spacing: 0;
+    }
+    .stats-times > div {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+    }
+    .stats-times > div:last-child {
+      justify-content: end;
+    }
+    #stats .stats-times dt {
+      margin: 0;
+      white-space: nowrap;
+    }
+    #stats[data-state='complete'] {
+      width: min(660px, 100%);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
+    }
+    #stats[data-state='standby'] {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: center;
+    }
+  }
+  @media (max-width: 850px) {
+    #stats,
+    #stats[data-state='complete'] {
+      width: 440px;
+      grid-template-columns: minmax(0, 1fr);
     }
     #stats[data-state='standby'] {
       grid-template-columns: minmax(0, 1fr) max-content;
     }
-    #progress-value {
-      font-size: 46px;
+    @container stats-area (width >= 340px) {
+      #stats[data-state='complete'] {
+        grid-template-columns: minmax(0, 1fr) max-content;
+      }
+      #stats[data-state='complete'] > :global(#hardware-stat) {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        height: 88px;
+        border-top: 0;
+        padding-top: 0;
+      }
     }
-    .stats-journey {
-      grid-template-rows: 48px 4px 48px;
-      padding-left: 12px;
+  }
+  @media (max-width: 850px) and (max-height: 550px) {
+    #stats {
+      padding-top: 6px;
     }
   }
 </style>

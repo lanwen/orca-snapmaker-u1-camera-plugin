@@ -68,6 +68,49 @@ class TestPreviewDriver:
             client.wait_for("Boolean(document.querySelector('.chosen .index-tab'))")
             yield client
 
+    def test_short_view_keeps_header_clear_and_scrolls_to_statistics(self, client):
+        client.call("Emulation.setDeviceMetricsOverride", {"width": 430, "height": 255,
+                                                           "deviceScaleFactor": 1, "mobile": False})
+        client.evaluate("window.previewDriver.selectState('finishing')")
+        client.wait_for("document.querySelector('.header-fans') && document.querySelector('#printer').textContent === 'Finishing'")
+        layout = client.evaluate("""(() => {
+          const viewer = document.querySelector('.viewer');
+          const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+          const before = {
+            pickerClear: bounds('#preview-controls').bottom <= bounds('.viewer').top + 1,
+            headerClear: Math.max(bounds('header').bottom, bounds('.fan-islands').bottom) <= bounds('#stats').top,
+            scrollable: viewer.scrollHeight > viewer.clientHeight,
+          };
+          viewer.scrollTop = viewer.scrollHeight;
+          const viewport = bounds('.viewer');
+          const stats = bounds('#stats');
+          const stop = bounds('#stop');
+          return {
+            ...before,
+            statsVisible: stats.top >= viewport.top && stats.bottom <= viewport.bottom,
+            stopVisible: stop.top >= viewport.top && stop.bottom <= viewport.bottom,
+          };
+        })()""")
+        assert all(layout.values()), layout
+
+    def test_completed_print_uses_available_width_before_stacking_hardware(self, client):
+        client.evaluate("window.previewDriver.selectState('complete')")
+        client.wait_for("document.querySelector('#stats').dataset.state === 'complete'")
+        for width, beside in ((560, True), (390, False)):
+            client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
+                                                               "deviceScaleFactor": 1, "mobile": False})
+            layout = client.evaluate("""(() => {
+              const bar = document.querySelector('#progress-bar').getBoundingClientRect();
+              const hardware = document.querySelector('#hardware-stat').getBoundingClientRect();
+              return {
+                beside: hardware.left > bar.right && hardware.top < bar.bottom,
+                below: hardware.top > bar.bottom,
+                barWidth: bar.width,
+              };
+            })()""")
+            assert layout['beside' if beside else 'below'], layout
+            assert layout['barWidth'] >= 150, layout
+
     @pytest.mark.parametrize('width', [754, 390], ids=['short', 'narrow'])
     def test_playback_keeps_standby_card_below_play_and_at_footer_edge(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 448,
@@ -491,6 +534,14 @@ class TestBrowserCleanup:
             state.connect.assert_not_called()
             state.stop.assert_called_once_with(state.launch.return_value, None)
             assert not profile.exists()
+
+    @pytest.mark.parametrize('initial', ['', '12'], ids=['empty', 'partial'])
+    def test_browser_waits_for_a_complete_devtools_port(self, tmp_path, initial):
+        (tmp_path / 'DevToolsActivePort').write_text(initial)
+        with self.fake_startup(tmp_path, ready_at=.1) as state:
+            with browser():
+                assert state.elapsed >= .1
+                state.connect.assert_called_once()
 
     def test_browser_exit_reports_executable_return_code_and_output(self, tmp_path):
         directory = str(tmp_path)

@@ -417,6 +417,21 @@
     height: 12px;
     fill: currentColor;
   }
+  @media (max-width: 1080px), (max-height: 550px) {
+    .stream-controls {
+      gap: 4px;
+      width: 74px;
+    }
+    #stop {
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    #camera {
+      gap: 4px;
+      padding-inline: 5px;
+      overflow-wrap: anywhere;
+    }
+  }
   @media (hover: none) {
     #stop {
       opacity: 1;

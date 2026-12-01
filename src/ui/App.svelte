@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { Camera } from './camera.svelte';
   import PrintStats from './PrintStats.svelte';
+  import FanIslands from './FanIslands.svelte';
   import PrintState from './PrintState.svelte';
   import LightControl from './LightControl.svelte';
   import StreamControls from './StreamControls.svelte';
@@ -14,6 +15,9 @@
   } satisfies Record<StatusDelivery, string>;
 
   let viewport: HTMLDivElement;
+  let windowWidth = $state(0);
+  let windowHeight = $state(0);
+  const compact = $derived(windowWidth <= 1080 || windowHeight <= 550);
   let camera = $state<Camera>();
   const statusRetrying = $derived(camera?.statusDelivery === StatusDelivery.Retrying);
   const statusWaiting = $derived(camera?.statusDelivery === StatusDelivery.Waiting);
@@ -56,6 +60,8 @@
   });
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} bind:innerHeight={windowHeight} />
+
 <main class="viewer" aria-label="Snapmaker U1 camera">
   <div class="stream-view" bind:this={viewport}></div>
   <header>
@@ -94,6 +100,7 @@
         >
       </div>
     </div>
+    {#if compact}<FanIslands stats={camera?.stats ?? null} inHeader />{/if}
     <div class="light-area" data-error={Boolean(camera?.lightError) || undefined}>
       <LightControl
         value={camera?.light ?? null}
@@ -149,11 +156,14 @@
     </div>
   </div>
   <footer>
-    <PrintStats
-      stats={camera?.stats ?? null}
-      receivedAt={camera?.statsAt ?? 0}
-      statusError={camera?.statusError ?? ''}
-    />
+    <div class="stats-area">
+      <PrintStats
+        stats={camera?.stats ?? null}
+        receivedAt={camera?.statsAt ?? 0}
+        statusError={camera?.statusError ?? ''}
+        showFanIslands={!compact}
+      />
+    </div>
     <div id="notice" role="status" hidden={!camera?.notice}>{camera?.notice}</div>
     <StreamControls {camera} />
   </footer>
@@ -400,85 +410,101 @@
     line-height: 1.5;
   }
   #notice {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .stats-area {
+    container: stats-area / inline-size;
     grid-column: 1;
+    grid-row: 2;
   }
   footer > :global(.stream-controls) {
     grid-column: 2;
-    grid-row: 1;
+    grid-row: 2;
     justify-self: end;
   }
   .viewer:hover,
   .viewer:focus-within {
     --camera-stop-opacity: 1;
   }
-  @media (max-width: 1080px) {
+  @media (max-width: 1080px), (max-height: 550px) {
+    header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      padding: 12px 18px;
+    }
+    header:has(> :global(.fan-islands)) {
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+    .light-area {
+      grid-column: -2;
+      grid-row: 1;
+      justify-self: end;
+    }
+    header > :global(.fan-islands) {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: center;
+    }
     footer {
       grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      padding: 24px 18px 12px;
+      background: linear-gradient(transparent, #000b 45%, #000d);
     }
-    footer :global(#stats) {
+  }
+  @media (max-width: 850px) {
+    header {
+      padding-block: 8px;
+    }
+    header:has(> :global(.fan-islands)) {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    header > :global(.fan-islands) {
       grid-column: 1 / -1;
-    }
-    footer > :global(.stream-controls) {
       grid-row: 2;
-    }
-    footer:has(
-      > :global(#stats:is([data-state='standby'], [data-state='unavailable']):not([hidden]))
-    ) {
-      & > :global(.stream-controls) {
-        grid-row: 1;
-      }
-      @media (width > 550px) {
-        grid-template-columns: max-content minmax(0, 1fr);
-
-        & > :global(#stats) {
-          grid-column: 1;
-        }
-      }
-      @media (width <= 550px) {
-        &:has(> :global(.stream-controls:not([hidden]))) > :global(#stats) {
-          grid-row: 2;
-        }
-      }
     }
   }
   @media (max-width: 550px) {
-    header {
-      padding: 18px;
-    }
     footer {
-      padding: 36px 18px 18px;
+      padding-inline: 12px;
+      column-gap: 6px;
     }
     #target {
       max-width: 180px;
     }
   }
   @media (max-height: 550px) {
-    .viewer:has(> #play:not([hidden])) {
+    .viewer {
       display: grid;
-      grid-template-rows: auto 1fr auto;
-      overflow: auto;
-      background: radial-gradient(ellipse at center, #26313c80, transparent 70%), #0b0e12;
+      grid-template-rows: auto minmax(min-content, 1fr) auto;
+      overflow: hidden auto;
+      overflow-anchor: none;
+      scrollbar-width: thin;
     }
-    .viewer:has(> #play:not([hidden])) > :is(header, footer, #play) {
+    .stream-view {
+      position: fixed;
+      inset: var(--viewer-top, 0px) 0 0;
+      pointer-events: none;
+    }
+    .viewer > :is(header, footer, #play, #warning, #empty) {
       position: relative;
       inset: auto;
     }
-    .viewer:has(> #play:not([hidden])) > header {
-      padding-block: 12px 0;
+    header {
+      grid-row: 1;
     }
-    .viewer:has(> #play:not([hidden])) > footer {
+    :is(#play, #warning, #empty) {
+      grid-row: 2;
+    }
+    footer {
+      grid-row: 3;
       padding-top: 8px;
-    }
-    .viewer:has(> #play:not([hidden])) :global(.fan-islands) {
-      position: static;
-      grid-area: 1 / 1 / auto / -1;
-      justify-self: end;
-      max-width: 100%;
     }
     #play:not([hidden]) {
       gap: 8px;
       padding: 8px;
-      background: transparent;
     }
     .play-circle {
       width: 56px;

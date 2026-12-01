@@ -447,7 +447,7 @@ window.addEventListener('DOMContentLoaded', () => {
 })();
 </script>
 <style>
-body.screenshot-surface #stats { border-color:#ffffff26; background:#111820e8; box-shadow:0 8px 32px #0003; backdrop-filter:blur(18px); }
+body.screenshot-surface #stats::after { content:''; position:absolute; inset:-1px; z-index:-1; border:1px solid; border-radius:inherit; pointer-events:none; border-color:#ffffff26; background:#111820e8; box-shadow:0 8px 32px #0003; backdrop-filter:blur(18px); }
 #screenshot-help { position:fixed; top:90px; right:30px; z-index:10; padding:16px; border:1px solid #ffffff40; border-radius:10px; background:#111820f5; font:13px/1.7 system-ui; }
 </style>
 '''
@@ -483,13 +483,12 @@ body { --viewer-top:calc(100vw * .05231144); }
 body.screenshot-surface #stats .filament,
 body.screenshot-surface #stats .parked-temperature,
 body.screenshot-surface #stats .trace-base { visibility:visible; }
-body.screenshot-surface #stats .fan-island { border-color:#ffffff26; background:#111820e8; box-shadow:0 4px 16px #0003; backdrop-filter:blur(18px); }
+body.screenshot-surface .fan-island { border-color:#ffffff26; background:#111820e8; box-shadow:0 4px 16px #0003; backdrop-filter:blur(18px); }
 </style></head>""")
         if state == "printing":
             showcase_style = """<style>
 body .viewer footer { grid-template-columns:minmax(0, 1fr); row-gap:54px; }
-body .viewer footer #stats { grid-column:1; grid-row:2; }
-body .viewer footer .stream-controls { grid-column:1; grid-row:1; flex-direction:row; align-items:center; max-width:100%; }
+body .viewer footer .stream-controls { grid-column:1; grid-row:1; max-width:100%; }
 body .viewer #stop { opacity:1; }
 body .viewer #camera { background:#17202be8; border-color:#ffffff40; }
 </style>"""
@@ -509,23 +508,22 @@ body .viewer #camera { background:#17202be8; border-color:#ffffff40; }
                 '<strong>Preview state</strong><small>Offline sample data</small>' + options +
                 '<a href="showcase.html">Open showcase ↗</a></div></div></div>'
                 '<button type="button" data-preview-step="-1" aria-label="Previous preview state" '
-                'title="Previous state"><span aria-hidden="true">↑</span></button>'
+                'title="Previous state"><span aria-hidden="true">‹</span></button>'
                 '<button type="button" data-preview-step="1" aria-label="Next preview state" '
-                'title="Next state"><span aria-hidden="true">↓</span></button></aside>')
+                'title="Next state"><span aria-hidden="true">›</span></button></aside>')
     preview_style = """<style>
-#preview-controls { position:fixed; left:12px; top:40%; transform:translateY(-50%); z-index:10; width:42px; padding:4px; display:grid; gap:2px; border:1px solid #ffffff30; border-radius:24px; background:#17212ef5; box-shadow:0 12px 32px #0008, 0 2px 6px #0006, inset 0 1px #ffffff18; font:12px/1.3 system-ui; }
-#preview-controls button { display:block; width:100%; border:0; border-radius:18px; padding:9px 0; background:transparent; color:#dce8f4; cursor:pointer; font:inherit; }
+#preview-controls { position:fixed; right:6px; top:0; z-index:10; height:var(--viewer-top); padding:1px 3px; display:flex; align-items:center; gap:2px; font:12px/1.3 system-ui; }
+#preview-controls button { display:block; min-width:22px; border:0; border-radius:5px; padding:2px 3px; background:#17212ef5; color:#dce8f4; cursor:pointer; font:inherit; }
 #preview-controls button:hover, #preview-controls button:focus-visible { background:#ffffff16; }
 #preview-controls button:focus-visible, #preview-controls a:focus-visible { outline:2px solid #7abaff; outline-offset:1px; }
-#preview-controls button span { font-size:18px; line-height:18px; }
-#preview-picker { position:relative; }
+#preview-controls button span { line-height:1; }
 #preview-controls #preview-state { background:#7abaff20; color:#a0cbff; }
-#preview-menu { position:absolute; left:100%; top:50%; transform:translateY(-50%); padding-left:10px; width:min(242px, calc(100vw - 64px)); }
-.preview-panel { max-height:calc(80dvh - 120px); overflow-y:auto; padding:10px; border:1px solid #ffffff30; border-radius:16px; background:#17212efa; box-shadow:0 16px 40px #0009, 0 2px 6px #0006; }
+#preview-menu { position:absolute; right:0; top:100%; padding-top:6px; width:min(242px, calc(100vw - 12px)); }
+.preview-panel { max-height:calc(100dvh - var(--viewer-top) - 12px); overflow-y:auto; padding:10px; border:1px solid #ffffff30; border-radius:16px; background:#17212efa; box-shadow:0 16px 40px #0009, 0 2px 6px #0006; }
 .preview-panel strong, .preview-panel small { display:block; padding:0 8px; }
 .preview-panel strong { color:#edf3f9; font-size:12px; }
 .preview-panel small { margin:3px 0 8px; color:#9aabb8; font-size:10px; }
-#preview-controls .preview-panel button { padding:7px 8px; border-radius:7px; text-align:left; }
+#preview-controls .preview-panel button { width:100%; padding:7px 8px; border-radius:7px; text-align:left; }
 #preview-controls .preview-panel button[aria-pressed="true"] { background:#7abaff25; color:#b9daff; }
 #preview-controls .preview-panel a { display:block; margin-top:6px; padding:8px; border-top:1px solid #ffffff20; color:#a0cbff; text-decoration:none; }
 </style>"""
