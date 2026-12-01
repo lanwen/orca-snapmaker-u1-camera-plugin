@@ -75,8 +75,8 @@ See [release automation](releases.md) for versioning and publishing.
 ## README screenshots
 
 Run `mise run screenshots:prepare`, then open `dist/screenshots/index.html` in a browser.
-Hover over the floating control on the left to choose a print state, including heating, warm preparation, unavailable estimates, errors, and idle status.
-Use the arrow buttons below it to move to the previous or next state.
+Open the state picker at the right of the simulated Orca bar to choose a print state, including heating, warm preparation, unavailable estimates, errors, and idle status.
+Use the arrow buttons beside it to move to the previous or next state.
 You can also click the state button or reach it with the keyboard.
 The four-state showcase remains a separate view for README screenshots.
 The four standalone views include a simulated Orca window and the selected Snapmaker U1 tab.
@@ -99,7 +99,7 @@ mise run screenshots:review -- --states printing preparing paused
 ```
 
 Omit `--states` for a final review of all states at 1100px, 1051px, and 390px widths.
-Use `--widths 1440 390` to choose other widths.
+Use `--widths 1440 390` to choose other widths and `--height 320` to check a short camera window.
 The command reuses local Chrome or Chromium with a temporary profile, opens local files without a server, and checks alignment, overflow, shimmer movement, and reduced motion.
 It writes state screenshots, a review gallery, and measured results to `dist/preview-review/`.
 Open `dist/preview-review/index.html` to inspect the rendered typography and spacing; automated geometry checks do not replace that visual review.

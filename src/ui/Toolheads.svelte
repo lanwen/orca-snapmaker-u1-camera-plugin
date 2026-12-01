@@ -51,6 +51,10 @@
     ].join(' · ');
   let tooltipBottom = $state(0);
   let hoverBridge = $state({ height: 0, left: 0, right: 0 });
+  function revealToolDetails() {
+    dismissed = null;
+    measure();
+  }
   let paths = $state<{ id: number; d: string; color: string; active: boolean }[]>([]);
   function measure() {
     if (!root) {
@@ -66,9 +70,14 @@
       const rowBounds = row.getBoundingClientRect();
       const tab = row.querySelector('.index-tab')!.getBoundingClientRect();
       const tooltip = row.querySelector('.tool-tooltip')!.getBoundingClientRect();
-      tooltipBottom = rowBounds.bottom - root.closest('#stats')!.getBoundingClientRect().top + 4;
+      const card = root.closest('#stats')!.getBoundingClientRect();
+      const viewer = root.closest('.viewer')!.getBoundingClientRect();
+      tooltipBottom = Math.min(
+        rowBounds.bottom - card.top + 4,
+        rowBounds.bottom - viewer.top - tooltip.height - 4,
+      );
       hoverBridge = {
-        height: tooltipBottom - rowBounds.height + 2,
+        height: Math.max(0, tooltipBottom - rowBounds.height + 2),
         left: tab.left - tooltip.left - 6,
         right: tab.right - tooltip.left + 6,
       };
@@ -115,9 +124,13 @@
     const observer = new ResizeObserver(measure);
     observer.observe(root);
     observer.observe(card);
+    const viewer = root.closest('.viewer')!;
+    viewer.addEventListener('scroll', measure, { passive: true });
+    observer.observe(viewer);
     observer.observe(root.querySelector('.current-temperature')!);
     return () => {
       observer.disconnect();
+      viewer.removeEventListener('scroll', measure);
       card.removeEventListener('pointerenter', restoreIdle);
       card.removeEventListener('focusin', restoreIdle);
     };
@@ -231,8 +244,8 @@
             aria-label={label}
             aria-describedby={'tool-details-' + id}
             aria-expanded={open === id}
-            onfocus={() => (dismissed = null)}
-            onpointerenter={() => (dismissed = null)}
+            onfocus={revealToolDetails}
+            onpointerenter={revealToolDetails}
             onclick={() => {
               dismissed = open === id ? id : null;
               open = open === id ? null : id;
@@ -849,13 +862,36 @@
   .standby .current-temperature:has(:global(dd[hidden])) {
     display: none;
   }
-  @media (max-width: 850px) {
+  @media (max-width: 1080px), (max-height: 550px) {
     #hardware-stat {
-      grid-column: 1 / -1;
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      align-self: center;
       border-left: 0;
+      padding-left: 0;
+    }
+  }
+  @media (max-width: 850px) {
+    #hardware-stat:not(.standby) {
+      grid-column: 1 / -1;
+      grid-row: 3;
       border-top: 1px solid #ffffff28;
-      padding: 12px 0 0;
+      padding-top: 12px;
       height: 101px;
+    }
+    #hardware-stat:not(.idle) {
+      grid-template-columns: min(205px, 72%) minmax(0, 1fr);
+    }
+    #hardware-stat:not(.standby) .sheet {
+      padding-left: 0;
+    }
+  }
+  @media (max-width: 550px) {
+    .index-row {
+      column-gap: 10px;
+    }
+    .tool-tooltip {
+      max-width: min(300px, calc(100vw - 130px));
     }
   }
   @media (hover: none) {

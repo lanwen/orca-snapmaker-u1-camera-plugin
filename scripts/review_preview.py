@@ -195,9 +195,13 @@ def motion_style(client):
 
 def check_alignment(rows):
     for field, axes in (("bar", ("x", "y", "width")), ("estimate", ("y", "height")), ("status", ("y",))):
-        visible = [row[field] for row in rows if row.get(field) and (field != "status" or row["bar"])]
+        visible = [row for row in rows if row.get(field) and (field != "status" or row["bar"])]
         for axis in axes:
-            if len({round(rect[axis], 1) for rect in visible}) > 1:
+            coordinates = {
+                round(row[field][axis] - (row.get("footerBottom", 0) if axis == "y" else 0), 1)
+                for row in visible
+            }
+            if len(coordinates) > 1:
                 raise ValueError(f"{field} {axis} differs between states")
 
 
@@ -333,11 +337,13 @@ def check_tooltip_hover(client):
     position = client.evaluate("""(() => {
       const tooltip=document.querySelector('.chosen .tool-tooltip');
       const r=tooltip.getBoundingClientRect(), stats=document.querySelector('#stats').getBoundingClientRect();
-      return {left:r.left, top:r.top, bottom:r.bottom, x:r.left+12, y:r.top+15,
-        sectionTop:stats.top, cursor:getComputedStyle(document.querySelector('.chosen .index-tab')).cursor};
+      const viewer = document.querySelector('.viewer').getBoundingClientRect();
+      return {top:r.top, bottom:r.bottom, x:r.left+12, y:r.top+15,
+        minTop:viewer.top + 4, expectedBottom:Math.max(stats.top - 4, viewer.top + 4 + r.height),
+        cursor:getComputedStyle(document.querySelector('.chosen .index-tab')).cursor};
     })()""")
-    if position["bottom"] > position["sectionTop"] - 3:
-        raise ValueError("Tooltip overlaps the statistics section")
+    if position["top"] < position["minTop"] - 1 or abs(position["bottom"] - position["expectedBottom"]) > 1:
+        raise ValueError("Tooltip position does not fit the camera view")
     if position["cursor"] == "pointer":
         raise ValueError("Toolhead advertises a clickable action")
     for step in range(1, 13):
@@ -374,20 +380,33 @@ def export_gif(client, destination, duration, ffmpeg):
         ], check=True, capture_output=True)
 
 
+def scroll_to(client, selector):
+    client.evaluate("""(async () => {
+      document.querySelector(%s)?.scrollIntoView({block:'nearest'});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()""" % json.dumps(selector))
+
+
 def check_stats_hover(client):
     client.evaluate("document.activeElement.blur()")
     points = client.evaluate("""(() => {
       const panel=document.querySelector('#stats').getBoundingClientRect();
-      const fans=document.querySelector('.fan-islands').getBoundingClientRect();
-      return [
-        {x:fans.left+fans.width/2, y:fans.top-6},
-        {x:fans.left-6, y:fans.top+fans.height/2},
-        {x:fans.right+6, y:fans.top+fans.height/2},
-        {x:fans.left+fans.width/2, y:(fans.bottom+panel.top)/2},
+      const fans=document.querySelector('#stats .fan-islands')?.getBoundingClientRect();
+      const points = [
         {x:panel.left-6, y:panel.top+panel.height/2},
         {x:panel.right+6, y:panel.top+panel.height/2},
         {x:panel.left+panel.width/2, y:panel.bottom+6}
       ];
+      if (fans) {
+        points.push(
+          {x:fans.left+fans.width/2, y:fans.top-6},
+          {x:fans.left-6, y:fans.top+fans.height/2},
+          {x:fans.right+6, y:fans.top+fans.height/2},
+          {x:fans.left+fans.width/2, y:(fans.bottom+panel.top)/2}
+        );
+      }
+      const viewer = document.querySelector('.viewer').getBoundingClientRect();
+      return points.filter(point => point.y >= viewer.top && point.y < viewer.bottom);
     })()""")
     for point in points:
         client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", **point})
@@ -407,6 +426,7 @@ def check_fan_hover(client):
     count = client.evaluate(readings + ".length")
     for index in range(count):
         target = readings + f"[{index}]"
+        client.evaluate(target + ".scrollIntoView({block:'nearest'})")
         bounds = client.evaluate("(() => { const r=(" + target + ").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+2}; })()")
         client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", **bounds})
         expected = [index == fan for fan in range(count)]
@@ -419,14 +439,20 @@ def check_fan_hover(client):
           if (tip.left < 0 || tip.right > innerWidth || tip.top < 0) return false;
           const island=document.querySelector('.fan-island')?.getBoundingClientRect();
           if (island && Math.abs(tip.height-island.height) > 1) return false;
+          const islandGroup = document.querySelector('.fan-islands');
+          if (islandGroup?.classList.contains('header-fans')) {
+            const viewer = document.querySelector('.viewer').getBoundingClientRect();
+            const top = islandGroup.contains(%s) ? islands.bottom + 8 : panel.top - tip.height - 8;
+            return Math.abs(tip.top - Math.max(viewer.top + 4, top)) <= 1;
+          }
           if (islands && islands.left - tip.width - 8 >= 8)
             return Math.abs(tip.right-islands.left+8) <= 1 && Math.abs(tip.top+tip.height/2-islands.top-islands.height/2) <= 1;
           return tip.bottom <= (islands ?? panel).top - 7 && Math.abs(tip.left-panel.left-16) <= 1;
-        })()""" % target)
+        })()""" % (target, target))
         if not positioned:
-            raise ValueError("Fan tooltip must sit left of the islands, or above when space is limited")
+            raise ValueError("Fan tooltip does not fit beside its associated overlay")
         client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0})
-        client.evaluate(target + ".focus()")
+        client.evaluate(target + ".focus({preventScroll: true})")
         if client.evaluate(visible) != expected:
             raise ValueError("Keyboard focus must reveal only the specific fan's RPM")
         client.evaluate(target + ".blur()")
@@ -440,7 +466,7 @@ def check_fan_hover(client):
     client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0})
 
 
-def review(directory, output, states, widths, gifs=False):
+def review(directory, output, states, widths, gifs=False, height=900):
     entry = Path(directory).resolve() / "index.html"
     if not entry.is_file():
         raise ValueError("Prepare the preview first with scripts/prepare_screenshots.py")
@@ -454,14 +480,16 @@ def review(directory, output, states, widths, gifs=False):
         client.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
         client.call("Page.navigate", {"url": entry.as_uri()})
         client.wait_for("Boolean(document.querySelector('#preview-state') && document.querySelector('#stats'))")
+        client.evaluate("document.querySelector('#preview-controls').hidden = true")
         for width in widths:
-            client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
+            client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height,
                                                                "deviceScaleFactor": 1, "mobile": False})
             rows = []
             for state in states:
                 camera_preview = state in {"camera-webrtc", "camera-snapshots", "camera-busy"}
                 client.evaluate("""(async () => {
                   window.previewDriver.selectState(%s);
+                  document.querySelector('.viewer').scrollTop = 0;
                   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 })()""" % json.dumps(state))
                 if state == "camera-webrtc":
@@ -475,31 +503,46 @@ def review(directory, output, states, widths, gifs=False):
                       const image = document.querySelector('#image');
                       return !image.hidden && image.complete && image.naturalWidth > 0;
                     })()""")
-                if camera_preview:
+                if camera_preview or state == "preparing":
+                    scroll_to(client, ".stream-controls")
+                    if not camera_preview:
+                        client.evaluate("document.querySelector('#stream-trigger').click()")
                     client.wait_for("getComputedStyle(document.querySelector('#stream-panel')).opacity === '1'")
                     panel = client.evaluate("""(() => {
                       const card = document.querySelector('#stream-panel');
                       const rect = card.getBoundingClientRect();
                       const fps = document.querySelector('#camera').getBoundingClientRect();
+                      const details = card.querySelector('.stream-modes, p').getBoundingClientRect();
                       return {mode: card.querySelector('button[aria-pressed=true]')?.getAttribute('aria-label'),
-                        fits: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth &&
-                          rect.left <= fps.left && rect.right >= fps.right && rect.bottom === fps.bottom};
+                        fits: rect.left >= 0 && rect.top >= document.querySelector('.viewer').getBoundingClientRect().top &&
+                          rect.right <= innerWidth &&
+                          rect.left <= fps.left && rect.right >= fps.right &&
+                          rect.top <= fps.top && rect.bottom >= fps.bottom && rect.bottom <= innerHeight &&
+                          details.bottom <= fps.top};
                     })()""")
-                    mode = "WebRTC video" if state == "camera-webrtc" else "JPEG snapshots"
-                    if panel.get("mode") != mode or not panel["fits"]:
-                        errors.append(f"{state} at {width}px: Stream card does not contain the FPS and selected mode")
+                    if not panel["fits"]:
+                        errors.append(f"{state} at {width}px: Stream details overlap the FPS or leave the camera view")
+                    if camera_preview:
+                        mode = "WebRTC video" if state == "camera-webrtc" else "JPEG snapshots"
+                        if panel.get("mode") != mode:
+                            errors.append(f"{state} at {width}px: Stream card does not show the selected mode")
+                    else:
+                        client.evaluate("document.querySelector('#stream-trigger').click()")
                 if state == "printing":
+                    scroll_to(client, "#stats")
                     for check in (check_toolheads, check_hover_escape, check_tooltip_hover, check_stats_hover, check_fan_hover):
                         try:
                             check(client)
                         except ValueError as error:
                             errors.append(f"Toolheads at {width}px: {error}")
+                client.evaluate("document.querySelector('.viewer').scrollTop = 0")
                 row = client.evaluate("""(() => {
                   const rect = e => {
                     if (!e || !e.getClientRects().length) return null;
                     const r=e.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height};
                   };
-                  return {bar:rect(document.querySelector('#progress-bar')),
+                  return {footerBottom:document.querySelector('footer').getBoundingClientRect().bottom,
+                    bar:rect(document.querySelector('#progress-bar')),
                     status:rect(document.querySelector('#stats-state')),
                     estimate:rect([...document.querySelectorAll('#remaining-value,#plan-value')]
                       .find(e => e.getClientRects().length)),
@@ -542,9 +585,36 @@ def review(directory, output, states, widths, gifs=False):
                     connecting:!document.querySelector('#empty').hidden,
                     lightError:document.querySelector('.light-area').dataset.error === 'true',
                     warning:!document.querySelector('#warning').hidden,
-                    islandsAligned:(() => {
-                      const islands=document.querySelector('.fan-islands');
-                      return !islands || Math.abs(islands.getBoundingClientRect().right-document.querySelector('#stats').getBoundingClientRect().right) <= 1;
+                    layout:(() => {
+                      const stats=rect(document.querySelector('#stats'));
+                      const fps=rect(document.querySelector('#camera'));
+                      const stop=rect(document.querySelector('#stop'));
+                      const islands=rect(document.querySelector('.fan-islands'));
+                      const viewer=document.querySelector('.viewer');
+                      const footer=document.querySelector('footer').getBoundingClientRect();
+                      const header=document.querySelector('header').getBoundingClientRect();
+                      const compact=matchMedia('(max-width: 1080px), (max-height: 550px)').matches;
+                      if (fps && stop && (fps.y+fps.height > stop.y ||
+                          Math.abs(fps.x+fps.width-stop.x-stop.width) > 1 ||
+                          Math.abs(stop.y+stop.height-footer.bottom+(compact ? 12 : 24)) > 1))
+                        return 'FPS and Stop are not stacked at the bottom right';
+                      if (!compact) {
+                        return islands && Math.abs(islands.x+islands.width-stats.x-stats.width) > 1
+                          ? 'Fan islands are not aligned with the panel right edge' : '';
+                      }
+                      if (rect(document.querySelector('#stats-state'))) return 'Duplicate printer state is visible';
+                      if (stats && fps && Math.abs(stats.y+stats.height-footer.bottom+12) > 1)
+                        return 'Statistics are not pinned to the bottom of the footer';
+                      if (viewer.scrollHeight <= viewer.clientHeight &&
+                          Math.abs(footer.bottom-viewer.getBoundingClientRect().bottom) > 1)
+                        return 'Footer is not pinned to the bottom of the camera view';
+                      if (stats && stats.y < document.querySelector('.printer-meta').getBoundingClientRect().bottom)
+                        return 'Statistics overlap the printer header';
+                      if (islands && (Math.abs(islands.x+islands.width/2-innerWidth/2) > 1 ||
+                          islands.y < header.top || islands.y+islands.height > header.bottom ||
+                          (stats && islands.y+islands.height > stats.y)))
+                        return 'Fan islands are not centered at the top';
+                      return '';
                     })(),
                     islandsOutside:[...document.querySelectorAll('.fan-islands,.fan-island')].some(e => {
                       const r=e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || r.top < 0;
@@ -577,8 +647,8 @@ def review(directory, output, states, widths, gifs=False):
                         raise ValueError("Printer title, freshness, address, job state, or light overlap")
                     if row["fpsWrapped"]:
                         raise ValueError("Camera FPS label wraps")
-                    if not row["islandsAligned"]:
-                        raise ValueError("Fan islands are not aligned with the panel right edge")
+                    if row["layout"]:
+                        raise ValueError(row["layout"])
                     if row["islandsOutside"]:
                         raise ValueError("Fan islands overflow the viewport")
                     if row["overflow"]:
@@ -640,12 +710,14 @@ def review(directory, output, states, widths, gifs=False):
                         export_gif(client, output / row["gif"], style["duration"], ffmpeg)
                 tab = "document.querySelector('.chosen .index-tab')"
                 if client.evaluate(f"Boolean({tab}?.getClientRects().length)"):
-                    client.evaluate(f"{tab}.focus()")
+                    scroll_to(client, "#stats")
+                    client.evaluate(f"{tab}.focus({{preventScroll: true}})")
+                    client.evaluate("new Promise(resolve => requestAnimationFrame(resolve))")
                     shown = client.evaluate("getComputedStyle(document.querySelector('.chosen .tool-tooltip')).visibility === 'visible'")
                     if not shown:
                         errors.append(f"{state} at {width}px: Toolhead details are not visible on focus")
-                    tooltip = client.evaluate("(() => { const r=document.querySelector('.chosen .tool-tooltip').getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top}; })()")
-                    if tooltip["left"] < 0 or tooltip["right"] > width or tooltip["top"] < 0:
+                    tooltip = client.evaluate("(() => { const r=document.querySelector('.chosen .tool-tooltip').getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,viewerTop:document.querySelector('.viewer').getBoundingClientRect().top}; })()")
+                    if tooltip["left"] < 0 or tooltip["right"] > width or tooltip["top"] < tooltip["viewerTop"] or tooltip["bottom"] > height:
                         errors.append(f"{state} at {width}px: Toolhead details overflow the viewport")
                     row["profile"] = f"{state}-{width}-profile.png"
                     data = client.call("Page.captureScreenshot", {"format": "png"})["data"]
@@ -653,6 +725,7 @@ def review(directory, output, states, widths, gifs=False):
                     client.evaluate(f"{tab}.blur()")
                     client.evaluate("new Promise(resolve => setTimeout(resolve, 280))")
                 client.screenshot(output / row["screenshot"], full=camera_preview)
+                client.evaluate("document.querySelector('.viewer').scrollTop = 0")
                 row["header"] = f"{state}-{width}-header.png"
                 clip = client.evaluate("(() => { const r=document.querySelector('header').getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}; })()")
                 data = client.call("Page.captureScreenshot", {"format":"png", "clip":clip})["data"]
@@ -668,7 +741,7 @@ def review(directory, output, states, widths, gifs=False):
                 check_alignment(rows)
             except ValueError as error:
                 errors.append(f"{width}px: {error}")
-    report = {"states": states, "widths": widths, "results": results, "errors": errors}
+    report = {"states": states, "widths": widths, "height": height, "results": results, "errors": errors}
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     images = "".join(f'<figure><figcaption>{html.escape(row["state"])} · {row["width"]}px '
                      + (f'<a href="{row["gif"]}">Animation</a>' if "gif" in row else '') + '</figcaption>'
@@ -694,10 +767,11 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=ROOT / "dist/preview-review")
     parser.add_argument("--states", nargs="+", choices=PREVIEW_LABELS, default=list(PREVIEW_LABELS))
     parser.add_argument("--widths", nargs="+", type=positive_width, default=[1100, 1051, 390])
+    parser.add_argument("--height", type=positive_width, default=900)
     parser.add_argument("--gifs", action="store_true", help="Export active-state GIFs at the first width; requires ffmpeg")
     args = parser.parse_args()
     try:
-        report = review(args.preview, args.output, args.states, args.widths, args.gifs)
+        report = review(args.preview, args.output, args.states, args.widths, args.gifs, args.height)
     except (ValueError, RuntimeError, OSError, websocket.WebSocketException, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error))
     print(f"Reviewed {len(report['states'])} states at {report['widths']}; alignment, overflow, and motion passed.")

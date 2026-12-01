@@ -68,6 +68,31 @@ class TestPreviewDriver:
             client.wait_for("Boolean(document.querySelector('.chosen .index-tab'))")
             yield client
 
+    def test_short_view_keeps_header_clear_and_scrolls_to_statistics(self, client):
+        client.call("Emulation.setDeviceMetricsOverride", {"width": 430, "height": 255,
+                                                           "deviceScaleFactor": 1, "mobile": False})
+        client.evaluate("window.previewDriver.selectState('finishing')")
+        client.wait_for("document.querySelector('.header-fans') && document.querySelector('#printer').textContent === 'Finishing'")
+        layout = client.evaluate("""(() => {
+          const viewer = document.querySelector('.viewer');
+          const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+          const before = {
+            pickerClear: bounds('#preview-controls').bottom <= bounds('.viewer').top + 1,
+            headerClear: Math.max(bounds('header').bottom, bounds('.fan-islands').bottom) <= bounds('#stats').top,
+            scrollable: viewer.scrollHeight > viewer.clientHeight,
+          };
+          viewer.scrollTop = viewer.scrollHeight;
+          const viewport = bounds('.viewer');
+          const stats = bounds('#stats');
+          const stop = bounds('#stop');
+          return {
+            ...before,
+            statsVisible: stats.top >= viewport.top && stats.bottom <= viewport.bottom,
+            stopVisible: stop.top >= viewport.top && stop.bottom <= viewport.bottom,
+          };
+        })()""")
+        assert all(layout.values()), layout
+
     @pytest.mark.parametrize('width', [754, 390], ids=['short', 'narrow'])
     def test_playback_keeps_standby_card_below_play_and_at_footer_edge(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 448,

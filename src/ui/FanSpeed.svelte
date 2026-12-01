@@ -17,17 +17,29 @@
       return;
     }
     const fan = event.currentTarget as HTMLElement;
-    const panel = fan.closest('#stats')!;
+    const viewer = fan.closest('.viewer')!;
+    const panel = viewer.querySelector('#stats')!;
     const bounds = fan.getBoundingClientRect();
     const panelBounds = panel.getBoundingClientRect();
-    const islands = panel.querySelector('.fan-islands')?.getBoundingClientRect();
+    const islands = viewer.querySelector('.fan-islands');
     const tooltip = fan.querySelector('.fan-tooltip')!.getBoundingClientRect();
-    const beside = islands && islands.left - tooltip.width - 8 >= 8;
-    const left = beside ? islands.left - tooltip.width - 8 : panelBounds.left + 16;
-    const top = beside
-      ? islands.top + (islands.height - tooltip.height) / 2
-      : (islands ?? panelBounds).top - tooltip.height - 8;
-    tooltipTop = top - bounds.top;
+    const viewport = viewer.getBoundingClientRect();
+    const islandBounds = islands?.getBoundingClientRect();
+    const area = islandBounds ?? panelBounds;
+    const atTop = islands?.classList.contains('header-fans');
+    const beside = !atTop && islandBounds && islandBounds.left - tooltip.width - 8 >= 8;
+    const left = atTop
+      ? Math.min(bounds.left, viewport.right - tooltip.width - 8)
+      : beside
+        ? area.left - tooltip.width - 8
+        : panelBounds.left + 16;
+    const top =
+      atTop && islands?.contains(fan)
+        ? area.bottom + 8
+        : beside
+          ? area.top + (area.height - tooltip.height) / 2
+          : (atTop ? panelBounds : area).top - tooltip.height - 8;
+    tooltipTop = Math.max(viewport.top + 4, top) - bounds.top;
     tooltipLeft = left - bounds.left;
   }
 </script>
@@ -113,7 +125,7 @@
     text-transform: uppercase;
   }
   .fan-speed:hover .fan-tooltip,
-  :global(#stats:not(:has(.fan-speed:hover))) .fan-speed:focus .fan-tooltip {
+  :global(.viewer:not(:has(.fan-speed:hover))) .fan-speed:focus .fan-tooltip {
     visibility: visible;
   }
   .fan-speed:focus-visible {
