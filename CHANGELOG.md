@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0
+
+- deps: bump svelte from 5.57.3 to 5.59.1 (#128) ([8491ef0](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/8491ef0b9bbc4b813b753028334493ac199f9930))
+- deps: bump lint-staged from 17.6.0 to 17.6.2 (#127) ([26c8d70](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/26c8d708b3655ee61cfeb00012335ce5a57ef184))
+- deps: bump peter-evans/create-pull-request from 8.1.1 to 8.1.3 (#124) ([f8c7988](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/f8c7988975a3e196536f2fc963aa02c5c1312b8c))
+- deps: bump actions/create-github-app-token from 3.3.0 to 3.4.0 (#123) ([a3b418a](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/a3b418a94905b7e08fcf83df39fab3b9dee957a6))
+- deps: bump jdx/mise-action from 5.2.5 to 5.3.0 (#122) ([e3d8e0c](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/e3d8e0cd44f3cd62d55433ded494c38ed178f9da))
+- fix: keep camera overlays clear in small windows (#130) ([c010527](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/c01052709896636e31692b39a42ae8904eb6f1b5))
+- fix: mark filament waiting in the feeder (#121) ([e662cad](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/e662cad4c3e9eae72c8deaf82fb3236d6b50fc3c))
+- fix: show when WebRTC camera slots are full (#120) ([5746330](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/57463309a14f9231015dde1d5f15e052e7f4ad80))
+- fix: distinguish feeder-only filament from loaded filament (#117) ([c3873a5](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/c3873a5785e1a794a3cc2503ac42620b8e612a13))
+- fix: keep camera controls clear of standby status (#116) ([6b00ae0](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/6b00ae052e32764e36e54cfc70abfb7625b4a5de))
+- feat: add paxx12 WebRTC camera playback (#115) ([d9ee082](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/d9ee08219115818d6c7e10b92ded1685b56e51f4))
+- feat: display live cavity temperature (#114) ([17d6ce0](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/17d6ce0e85c9da50db7b653663dc0f7c7be33e0a))
+- fix: clear runout colors and retain sliced profiles (#112) ([f018b7c](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/f018b7c606e4aff833dbde393e340a2a0b1fdc3d))
+
 ## 0.8.3
 
 - fix: reveal loaded colors on Complete and Standby cards (#108) ([2bfbfa7](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/2bfbfa7a501ebe809dc3649f1df1bab1a45b52c4))
