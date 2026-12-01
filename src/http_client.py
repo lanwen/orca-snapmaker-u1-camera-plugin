@@ -26,6 +26,10 @@ class InvalidResponse(RuntimeError):
     """The printer returned data that the plugin cannot read."""
 
 
+class ConnectionSettingsError(ValueError):
+    """A connection setup error with a fixed message safe to log."""
+
+
 class HttpStatusError(RuntimeError):
     def __init__(self, status):
         super().__init__(f"Printer returned HTTP {status}")
@@ -93,15 +97,18 @@ class CameraSnapshot:
 def printer_url(value):
     value = str(value or "").strip().strip('"')
     if not value:
-        raise ValueError('Printer address missing. Set "host" in plugin Config or add an address to the selected U1 preset.')
+        raise ConnectionSettingsError('Printer address missing. Set "host" in plugin Config or add an address to the selected U1 preset.')
     if "://" not in value:
         value = "http://" + value
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        parts.port
+    except ValueError as error:
+        raise ConnectionSettingsError("The printer address contains an invalid host or port.") from error
     if (parts.scheme not in ("http", "https") or not parts.hostname
             or parts.username or parts.password or parts.query or parts.fragment
             or parts.path not in ("", "/") or any(c.isspace() for c in value)):
-        raise ValueError("Use an HTTP or HTTPS printer address without a path or credentials.")
-    parts.port  # Validate the port before starting a worker.
+        raise ConnectionSettingsError("Use an HTTP or HTTPS printer address without a path or credentials.")
     return value.rstrip("/")
 
 
