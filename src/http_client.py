@@ -25,6 +25,10 @@ class InvalidResponse(RuntimeError):
     """The printer returned data that the plugin cannot read."""
 
 
+class VideoClientLimit(RuntimeError):
+    """The printer has no free WebRTC sessions."""
+
+
 @dataclass(frozen=True)
 class ObjectQuery:
     name: str
@@ -316,6 +320,8 @@ class HttpClient:
         ):
             return None
         offer = self.json("/webcam/webrtc", {"type": "request", "keepAlive": True})
+        if isinstance(offer, dict) and offer.get("error") == "max clients reached":
+            raise VideoClientLimit()
         if (not isinstance(offer, dict) or offer.get("type") != "offer"
                 or not isinstance(offer.get("id"), str) or not 0 < len(offer["id"]) <= 128
                 or not isinstance(offer.get("sdp"), str) or not offer["sdp"].startswith("v=0")

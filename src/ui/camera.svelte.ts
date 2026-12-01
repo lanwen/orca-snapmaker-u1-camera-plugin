@@ -26,6 +26,7 @@ export class Camera {
   target = $state('Selected printer');
   warning = $state('Set the printer address in plugin Config.');
   videoAvailable = $state(false);
+  videoBusy = $state(false);
   private mode = $state<StreamMode>(StreamMode.Snapshots);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
@@ -196,6 +197,7 @@ export class Camera {
     this.playing = false;
     this.selectPlayback(StreamMode.Snapshots, true);
     this.videoAvailable = false;
+    this.videoBusy = false;
     this.issueAt = null;
     this.issue = '';
   };
@@ -320,6 +322,7 @@ export class Camera {
       }
       this.targetUnavailable = false;
       if (this.generation !== data.generation) {
+        this.videoBusy = false;
         this.selectPlayback(data.mode ?? this.selectedMode, true);
         this.now = Date.now();
         this.issueAt = this.playing ? this.now : null;
@@ -391,11 +394,14 @@ export class Camera {
       return;
     }
     if (type === 'stream_mode' && mode) {
+      this.videoBusy = data.video_busy === true;
+      this.videoAvailable ||= this.videoBusy;
       this.selectPlayback(mode);
       return;
     }
     if (this.selectedMode === StreamMode.WebRTC && type === 'video_offer' && sdp) {
       this.videoAvailable = true;
+      this.videoBusy = false;
       void this.strategies[StreamMode.WebRTC].connect(
         sdp,
         (sdp) => this.bridge.postMessage({ type: 'video_answer', generation, sdp }),

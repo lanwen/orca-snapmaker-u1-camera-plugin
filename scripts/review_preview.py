@@ -459,7 +459,7 @@ def review(directory, output, states, widths, gifs=False):
                                                                "deviceScaleFactor": 1, "mobile": False})
             rows = []
             for state in states:
-                camera_preview = state in {"camera-webrtc", "camera-snapshots"}
+                camera_preview = state in {"camera-webrtc", "camera-snapshots", "camera-busy"}
                 client.evaluate("""(async () => {
                   window.previewDriver.selectState(%s);
                   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));

@@ -40,6 +40,7 @@ PREVIEW_LABELS = {
     "preparing-no-plan": "Preparation without plan",  # Missing slicer metadata during preparation.
     "camera-webrtc": "Camera · WebRTC",  # Video selected with both camera modes available.
     "camera-snapshots": "Camera · JPEG snapshots",  # Snapshots selected with both camera modes available.
+    "camera-busy": "Camera · Video busy",  # The printer has no free WebRTC sessions.
     "connecting": "Connecting to camera",  # Startup before the first camera image.
     "stream-waiting": "Camera retry (3s)",  # Temporary interruption without error prose.
     "stream-error": "Camera error (8s)",  # Persistent interruption with error details.
@@ -138,7 +139,8 @@ def screenshot_page(camera=None):
     fixtures["plan-only"] = dict(fixtures["printing"], progress=.56, current_layer=48, remaining=None)
     fixtures["preparing-no-plan"] = dict(fixtures["preparing"], planned_total=None,
                                          material_vendor=None, material_subtype=None, material_profile=None)
-    for state in ("camera-webrtc", "camera-snapshots", "connecting", "stream-waiting", "stream-error", "light-error"):
+    for state in ("camera-webrtc", "camera-snapshots", "camera-busy", "connecting", "stream-waiting", "stream-error",
+                  "light-error"):
         fixtures[state] = dict(fixtures["printing"])
     for state in ("permission-denied", "config-missing", "printer-unavailable"):
         fixtures[state] = {"state": "unavailable"}
@@ -194,7 +196,7 @@ let screenshotHandler, screenshotLight = true;
 let screenshotAppliedState, screenshotGeneration = 0;
 let screenshotSample, screenshotSuspended = false;
 let screenshotPlaying = false, screenshotMode;
-const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots'};
+const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots', 'camera-busy': 'snapshots'};
 const copySample = stats => JSON.parse(JSON.stringify(stats));
 function savePreviewState() {
   const hash = '#' + screenshotState;
@@ -228,12 +230,13 @@ if (HTMLCanvasElement.prototype.captureStream) {
     }
   };
 }
-function selectCameraMode(mode) {
+function selectCameraMode(mode, videoBusy = false) {
   screenshotMode = mode;
   screenshotVideoStarted = mode === 'webrtc' ? performance.now() : null;
   const generation = ++screenshotGeneration;
   screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:true, mode});
   if (mode === 'webrtc') screenshotHandler({type:'video_offer', generation, sdp:'v=0'});
+  if (videoBusy) screenshotHandler({type:'stream_mode', generation, mode:'snapshots', video_busy:true});
 }
 function publishScreenshot() {
   const changed = screenshotAppliedState !== screenshotState;
@@ -247,8 +250,12 @@ function publishScreenshot() {
     screenshotGeneration++;
   }
   if (cameraMode && screenshotPlaying && !screenshotMode) {
-    selectCameraMode('webrtc');
-    if (cameraMode === 'snapshots') selectCameraMode('snapshots');
+    if (screenshotState === 'camera-busy') {
+      selectCameraMode('snapshots', true);
+    } else {
+      selectCameraMode('webrtc');
+      if (cameraMode === 'snapshots') selectCameraMode('snapshots');
+    }
     queueMicrotask(() => {
       const button = document.getElementById('stream-trigger');
       if (cameraModes[screenshotState] && button?.getAttribute('aria-expanded') === 'false') button.click();
