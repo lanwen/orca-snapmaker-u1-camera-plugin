@@ -48,15 +48,15 @@ def test_page_diagnostics_distinguish_missing_activity_and_blocked_connection(ca
     page.post_message = Mock()
     page.get_ui()
     startup = capsys.readouterr().err
-    assert "[Snapmaker U1] Page capability created" in startup
-    assert "[Snapmaker U1] Orca requested camera HTML" in startup
+    assert "[Snapmaker U1 Tab] Page capability created" in startup
+    assert "[Snapmaker U1 Tab] Orca requested camera HTML" in startup
     assert "Camera page sent activity" not in startup
 
     activity = {"type": "activity", "active": True}
     page.on_message(activity)
     page.on_message(activity)
     lines = capsys.readouterr().err.splitlines()
-    assert lines.count("[Snapmaker U1] Camera page sent activity") == 1
+    assert lines.count("[Snapmaker U1 Tab] Camera page sent activity") == 1
     assert len(lines) == 2
     assert "Printer connection blocked" in lines[1]
     assert "private-key" not in lines[1]
@@ -1302,7 +1302,7 @@ class TestWorkerSchedule:
         assert len(failures) == 2
         first = failures[0]
         assert capsys.readouterr().err.splitlines() == [
-            f"[Snapmaker U1] Camera failure {first['camera_code']}: {first['camera']}"
+            f"[Snapmaker U1 Tab] Camera failure {first['camera_code']}: {first['camera']}"
         ]
 
     def test_generation_change_does_not_inherit_a_failed_factory_retry(self, scheduled_worker):

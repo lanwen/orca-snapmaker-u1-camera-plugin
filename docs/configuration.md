@@ -41,7 +41,7 @@ See [connection discovery](reference.md#connection-discovery) for the API limita
 
 Restart OrcaSlicer and reproduce the problem. Open **Help > Show Configuration Folder**,
 open `log`, and find the newest `python_*.log`. Include the lines beginning with
-`[Snapmaker U1]` and your OrcaSlicer and plugin versions when reporting the issue.
+`[Snapmaker U1 Tab]` and your OrcaSlicer and plugin versions when reporting the issue.
 
 - **Page capability created** means Orca loaded the camera tab capability.
 - **Orca requested camera HTML** means Orca asked the plugin for the tab content.

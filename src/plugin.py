@@ -28,7 +28,7 @@ class UnsupportedPrinter(ConnectionSettingsError):
 
 def log_diagnostic(message):
     try:
-        sys.stderr.write(f"[Snapmaker U1] {message}\n")
+        sys.stderr.write(f"[Snapmaker U1 Tab] {message}\n")
     except (AttributeError, OSError, ValueError):
         pass
 
