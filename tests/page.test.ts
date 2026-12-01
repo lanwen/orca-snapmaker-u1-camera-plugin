@@ -1516,30 +1516,47 @@ for (const invalid of ['data:image/jpeg;base64,%%%', 'data:text/html;base64,aGVs
 }
 
 test('a camera 404 retains the last frame through retries and recovers on the next image', () => {
+  const failure = {
+    generation: 1,
+    failed: true,
+    camera: 'Printer returned HTTP 404.',
+    camera_code: 'C0009',
+  };
   start();
   publish({ generation: 1, image: 'last-good-frame', fps: 4 });
   const lastGoodSource = image().getAttribute('src');
   settleFrame();
-  publish({ generation: 1, failed: true, camera: 'Printer returned HTTP 404.' });
+  publish(failure);
   assert.equal(visible(image()), true);
   assert.equal(image().getAttribute('src'), lastGoodSource);
   assert.equal(field('camera').dataset.state, 'waiting');
+  assert.equal(field('camera').querySelector('strong'), null);
   assert.doesNotMatch(field('camera').textContent!, /404/);
   advance(5000);
   assert.equal(field('camera').dataset.state, 'waiting');
-  publish({ generation: 1, failed: true, camera: 'Printer returned HTTP 404.' });
+  publish(failure);
   advance(7000);
   assert.equal(visible(image()), true);
   assert.equal(image().getAttribute('src'), lastGoodSource);
   assert.equal(field('camera').dataset.state, 'error');
+  assert.equal(field('camera').querySelector('strong')?.textContent, failure.camera_code);
+  assert.ok(field('camera').textContent?.includes(`${failure.camera_code}:`));
   assert.match(field('camera').textContent!, /404/);
   assert.doesNotMatch(field('camera').textContent!, /404\./);
+  flushSync(() => field('stream-indicator').dispatchEvent(new Event('pointerenter')));
+  assert.equal(field('stream-trigger').getAttribute('aria-expanded'), 'true');
+  const requestDetails = field('stream-panel').querySelector('code')?.textContent;
+  assert.ok(requestDetails?.includes('GET /server/files/camera/monitor.jpg'));
+  assert.ok(requestDetails?.includes('HTTP 404'));
+  flushSync(() => field('stream-indicator').dispatchEvent(new Event('pointerleave')));
   publish({ generation: 1, image: 'recovered-frame', fps: 4 });
   settleFrame();
   assert.notEqual(image().getAttribute('src'), lastGoodSource);
   assert.equal(field('camera').dataset.state, 'live');
+  assert.equal(field('camera').querySelector('strong'), null);
   assert.match(field('camera').textContent!, /4.0 FPS/);
   assert.doesNotMatch(field('camera').textContent!, /404/);
+  assert.equal(field('stream-panel').querySelector('.stream-error-details'), null);
 });
 
 test('Stop removes the current frame and late images cannot restart playback', () => {

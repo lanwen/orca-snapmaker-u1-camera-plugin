@@ -1922,6 +1922,31 @@ class TestWorker:
         assert 'secret' not in str(worker.messages)
         client.refresh_metadata.assert_not_called()
 
+    @pytest.mark.parametrize(("method", "error", "code"), [
+        ("start_monitor", TimeoutError("token=secret"), "C0002"),
+        ("start_monitor", plugin.websocket.WebSocketBadStatusException("token=secret", 403),
+         "C0004"),
+        ("start_monitor", plugin.websocket.WebSocketBadStatusException("token=secret", 502),
+         "C0008"),
+        ("snapshot", TimeoutError("token=secret"), "C0003"),
+        ("snapshot", plugin.InvalidResponse("token=secret"), "C0006"),
+        ("snapshot", plugin.HttpStatusError(404), "C0009"),
+        ("snapshot", RuntimeError("token=secret"), "C0001"),
+    ])
+    def test_camera_failures_report_the_operation_without_exception_details(self, worker, method, error, code):
+        client = Mock()
+        client.status.return_value = {"stats": {"state": "printing"}}
+        getattr(client, method).side_effect = error
+        worker.monitor.client_factory = lambda *target: client
+        generation = worker.monitor.update(("printer", ""), playing=True)
+        eventually(lambda: any(m.get("failed") for m in worker.messages))
+
+        message = next(m for m in worker.messages if m.get("failed"))
+        assert message["generation"] == generation
+        assert message["camera_code"] == code
+        assert "secret" not in str(message)
+        assert any(m.get("stats") == {"state": "printing"} for m in worker.messages)
+
     def test_light_failure_does_not_interrupt_camera_or_expose_exception_details(self, worker):
         generation = worker.monitor.update(("printer", ""), playing=True)
         eventually(lambda: any("image" in m for m in worker.messages))

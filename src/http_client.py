@@ -4,6 +4,7 @@
 import encodings.idna
 import email.utils
 from dataclasses import dataclass
+from enum import Enum
 import http.client
 import json
 import socket
@@ -25,8 +26,51 @@ class InvalidResponse(RuntimeError):
     """The printer returned data that the plugin cannot read."""
 
 
+class HttpStatusError(RuntimeError):
+    def __init__(self, status):
+        super().__init__(f"Printer returned HTTP {status}")
+        self.status = status
+
+
+class CameraMonitorRejected(RuntimeError):
+    """The printer returned a JSON-RPC error for camera.start_monitor."""
+
+
 class VideoClientLimit(RuntimeError):
     """The printer has no free WebRTC sessions."""
+
+
+class CameraOperation(Enum):
+    SETUP = "Camera setup"  # Create the printer client.
+    START = "Monitor"  # Authenticate and start or renew snapshot monitoring.
+    JPEG = "JPEG"  # Fetch and validate a JPEG snapshot.
+
+
+def camera_failure(operation, error):
+    if isinstance(error, HttpStatusError):
+        status = error.status
+    elif isinstance(error, websocket.WebSocketBadStatusException):
+        status = error.status_code
+    else:
+        status = None
+
+    if isinstance(error, (AccessDenied, PermissionError)) or status in (401, 403):
+        code, detail = "C0004", "access denied"
+    elif type(status) is int and 100 <= status <= 599:
+        code = "C0009" if status == 404 and operation is CameraOperation.JPEG else "C0008"
+        detail = f"HTTP {status}"
+    elif isinstance(error, (TimeoutError, websocket.WebSocketTimeoutException)):
+        code = "C0003" if operation is CameraOperation.JPEG else "C0002"
+        detail = "timed out"
+    elif isinstance(error, CameraMonitorRejected):
+        code, detail = "C0005", "rejected by printer"
+    elif isinstance(error, (InvalidResponse, ValueError, websocket.WebSocketProtocolException)):
+        code, detail = "C0006", "invalid response"
+    elif isinstance(error, (OSError, websocket.WebSocketException)):
+        code, detail = "C0007", "connection failed"
+    else:
+        code, detail = "C0001", "unknown error"
+    return f"{operation.value} · {detail}", code
 
 
 @dataclass(frozen=True)
@@ -145,7 +189,7 @@ class NetworkOperation:
         raise error
 
 
-class _CameraResponseTooLarge(RuntimeError):
+class _CameraResponseTooLarge(InvalidResponse):
     def __init__(self):
         super().__init__("Camera response is too large.")
 
@@ -256,11 +300,13 @@ class HttpClient:
                     raw = self.ws.recv()
                     operation.remaining()
                     if len(raw) > 512_000:
-                        raise RuntimeError("Camera response is too large.")
+                        raise _CameraResponseTooLarge()
                     reply = json.loads(raw)
+                    if not isinstance(reply, dict):
+                        raise InvalidResponse("The camera monitor returned an invalid response.")
                     if reply.get("id") == request_id:
                         if "error" in reply:
-                            raise RuntimeError("Printer rejected camera monitoring.")
+                            raise CameraMonitorRejected("Printer rejected camera monitoring.")
                         return
         except Exception:
             # Receive has left its selector; discard the failed socket before retrying.
@@ -338,13 +384,13 @@ class HttpClient:
         data, modified = self.request("/server/files/camera/monitor.jpg?cacheBust=" + str(time.time_ns()),
                                       limit=4_000_000)
         if not data.startswith(b"\xff\xd8"):
-            raise RuntimeError("The camera did not return a JPEG image.")
+            raise InvalidResponse("The camera did not return a JPEG image.")
         modified_at = None
         if modified:
             try:
                 modified_at = email.utils.parsedate_to_datetime(modified).timestamp()
             except (TypeError, ValueError, OverflowError):
-                raise RuntimeError("Camera returned an invalid image timestamp.")
+                raise InvalidResponse("Camera returned an invalid image timestamp.")
         return CameraSnapshot(data, modified_at)
 
     def websocket_url(self) -> str:
@@ -389,7 +435,7 @@ class HttpClient:
                     if response.status in (401, 403):
                         raise AccessDenied("The printer denied access. Check its connection settings.")
                     if response.status != 200:
-                        raise RuntimeError("Printer returned HTTP %s" % response.status)
+                        raise HttpStatusError(response.status)
                     data = response.read(limit + 1)
                     operation.remaining()
                     if len(data) > limit:

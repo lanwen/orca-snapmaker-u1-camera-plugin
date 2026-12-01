@@ -91,6 +91,7 @@ export interface HostMessage {
   status_error?: string; // Failure category; unknown values use generic guidance.
   light?: boolean | null;
   camera?: string;
+  camera_code?: string;
   fps?: number;
   frozen?: boolean;
   light_error?: string;

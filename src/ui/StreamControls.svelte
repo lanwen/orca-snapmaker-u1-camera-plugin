@@ -26,6 +26,67 @@
     [StreamState.Error]: 'Stream error: ',
     [StreamState.Waiting]: 'Waiting: ',
   } satisfies Record<StreamState, string>;
+  const snapshotRequest = 'GET /server/files/camera/monitor.jpg';
+  const monitorCommand = 'camera.start_monitor over /websocket';
+  const cameraErrorDetails = new Map<string, { message: string; technical?: string }>([
+    [
+      'C0001',
+      {
+        message:
+          'The plugin could not identify the cause. Include this code when you report the error.',
+      },
+    ],
+    [
+      'C0002',
+      { message: 'Camera monitoring timed out after two seconds.', technical: monitorCommand },
+    ],
+    [
+      'C0003',
+      {
+        message: 'The JPEG download did not finish within two seconds.',
+        technical: snapshotRequest,
+      },
+    ],
+    [
+      'C0004',
+      { message: 'Check Orca’s network permissions and the printer’s connection settings.' },
+    ],
+    [
+      'C0005',
+      {
+        message: 'The printer returned an error for the monitoring command.',
+        technical: monitorCommand,
+      },
+    ],
+    [
+      'C0006',
+      {
+        message:
+          'The response did not contain usable camera data. Check whether the camera works in Fluidd.',
+      },
+    ],
+    [
+      'C0007',
+      {
+        message:
+          'The camera connection closed or could not open. Check the same address in Fluidd.',
+      },
+    ],
+    [
+      'C0008',
+      {
+        message:
+          'A web server answered the camera request. Check whether Fluidd can open the camera at the same address.',
+      },
+    ],
+    [
+      'C0009',
+      {
+        message: 'Check whether Fluidd shows fresh JPEGs.',
+        technical: `${snapshotRequest} · HTTP 404`,
+      },
+    ],
+  ]);
 
   let { camera }: { camera: Camera | undefined } = $props();
   let streamTrigger: HTMLButtonElement;
@@ -39,6 +100,7 @@
   const streamStatusPrefix = $derived(
     streamStatusPrefixes[camera?.streamStatus.state ?? StreamState.Waiting],
   );
+  const errorDetails = $derived(cameraErrorDetails.get(camera?.streamStatus.code ?? ''));
   function closeStreamPanel() {
     streamHovered = streamPinned = false;
   }
@@ -92,8 +154,11 @@
       data-state={camera?.streamStatus.state}
       bind:offsetHeight={streamStatusHeight}
     >
-      <span><span class="sr-only">{streamStatusPrefix}</span>{camera?.streamStatus.text ?? ''}</span
-      >
+      <span>
+        <span class="sr-only">{streamStatusPrefix}</span>
+        {#if camera?.streamStatus.code}<strong>{camera.streamStatus.code}</strong>{': '}{/if}
+        {camera?.streamStatus.text ?? ''}
+      </span>
       <span class="stream-dot" aria-hidden="true"></span>
     </div>
     <button
@@ -118,6 +183,12 @@
       inert={!streamOpen}
       onfocusin={() => (streamPinned = true)}
     >
+      {#if errorDetails}
+        <p class="stream-error-details">
+          {errorDetails.message}
+          {#if errorDetails.technical}<code>{errorDetails.technical}</code>{/if}
+        </p>
+      {/if}
       {#if camera?.videoAvailable}
         <h2 class="stream-heading">Stream mode</h2>
         <div class="stream-modes" role="group" aria-label="Stream mode">
@@ -179,7 +250,7 @@
             </button>
           {/each}
         </div>
-      {:else}
+      {:else if !errorDetails}
         <div class="stream-description">
           <strong>{streamTitle}</strong>
           {#if camera?.streamVisible && camera.issueAt === null && camera.dimensions}
@@ -241,9 +312,14 @@
   }
   #camera[data-state='error'] {
     border-color: #ff9999;
+    background: #111820e8;
+  }
+  #camera strong {
+    white-space: nowrap;
   }
   #stream-indicator[data-open] #camera {
     border-color: transparent;
+    background: transparent;
   }
   #stream-trigger {
     position: absolute;
@@ -282,6 +358,11 @@
     width: max(100%, min(352px, calc(100vw - 36px)));
     padding: 8px 7px calc(var(--fps-height) + 4px);
   }
+  #stream-panel:not([data-modes]):has(> .stream-error-details) {
+    width: max-content;
+    min-width: 100%;
+    max-width: min(360px, calc(100vw - 36px));
+  }
   .stream-description {
     display: flex;
     align-items: baseline;
@@ -300,6 +381,18 @@
   }
   #stream-panel p {
     margin: 4px 0 0;
+  }
+  .stream-error-details {
+    overflow-wrap: anywhere;
+  }
+  .stream-error-details code {
+    display: block;
+    margin-top: 4px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+  }
+  #stream-panel[data-modes] .stream-error-details {
+    margin: 4px 10px 8px;
   }
   .stream-heading {
     margin: 6px 10px 8px;

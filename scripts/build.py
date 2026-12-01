@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE_MARKER = 'PAGE = "__CAMERA_HTML__"'
 ICON_MARKER = 'ICON = "__CAMERA_SVG__"'
 HTTP_IMPORT = """from http_client import (
-    AccessDenied, HttpClient, InvalidResponse, LightCommand, ObjectQuery, VideoClientLimit, printer_url,
+    AccessDenied, CameraOperation, HttpClient, InvalidResponse, LightCommand, ObjectQuery,
+    VideoClientLimit, camera_failure, printer_url,
 )"""
 
 

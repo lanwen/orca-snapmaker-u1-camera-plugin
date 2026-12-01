@@ -164,7 +164,10 @@
         showFanIslands={!compact}
       />
     </div>
-    <div id="notice" role="status" hidden={!camera?.notice}>{camera?.notice}</div>
+    <div id="notice" role="status" hidden={!camera?.notice}>
+      {#if camera?.notice?.code}<strong>{camera.notice.code}</strong>{': '}{/if}
+      {camera?.notice?.message ?? ''}
+    </div>
     <StreamControls {camera} />
   </footer>
 </main>

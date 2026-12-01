@@ -309,10 +309,11 @@ function publishScreenshot() {
     image:!needsImage || offline || screenshotMode === 'webrtc' || screenshotState === 'connecting' || (interrupted && !changed) ? undefined : screenshotImage, fps:4.4, frozen:false});
   if (changed && screenshotState === 'status-expired') queueMicrotask(() => window.dispatchEvent(new Event('pageshow')));
   if (offline) {
-    screenshotHandler({generation, failed:true, camera:'Cannot reach printer — check its address and connection'});
+    screenshotHandler({generation, failed:true, camera:'Monitor · timed out', camera_code:'C0002'});
     screenshotOffset = 8000;
   }
-  if (interrupted && !changed) screenshotHandler({generation, failed:true, camera:'Printer returned HTTP 404'});
+  const missingSnapshot = {generation, failed:true, camera:'JPEG · HTTP 404', camera_code:'C0009'};
+  if (interrupted && !changed) screenshotHandler(missingSnapshot);
   if (changed && offline) queueMicrotask(() => window.dispatchEvent(new Event('pageshow')));
   if (changed && interrupted) {
     const state = screenshotState;
@@ -320,7 +321,7 @@ function publishScreenshot() {
       // Apply the interruption after the player's load handler, regardless of listener order.
       queueMicrotask(() => {
         if (screenshotState !== state) return;
-        screenshotHandler({generation, failed:true, camera:'Printer returned HTTP 404'});
+        screenshotHandler(missingSnapshot);
         screenshotOffset = state === 'stream-waiting' ? 3000 : 8000;
         window.dispatchEvent(new Event('pageshow'));
       });
@@ -405,13 +406,34 @@ window.addEventListener('DOMContentLoaded', () => {
   const picker = document.getElementById('preview-picker');
   const trigger = document.getElementById('preview-state');
   const menu = document.getElementById('preview-menu');
+  let hoverTriangle = null;
   const showMenu = (open) => {
     if (!menu) return;
+    hoverTriangle = null;
     menu.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
   };
   picker?.addEventListener('pointerenter', () => showMenu(true));
-  picker?.addEventListener('pointerleave', () => showMenu(false));
+  picker?.addEventListener('pointerleave', event => {
+    if (menu.hidden) return;
+    const {clientX: x, clientY: y} = event;
+    const {left, right, top} = menu.getBoundingClientRect();
+    if (event.relatedTarget && y >= trigger.getBoundingClientRect().top && y < top) {
+      hoverTriangle = {x, y, left, right, top};
+    } else {
+      showMenu(false);
+    }
+  });
+  document.addEventListener('pointermove', event => {
+    if (!hoverTriangle) return;
+    const {x, y, left, right, top} = hoverTriangle;
+    const progress = (event.clientY - y) / (top - y);
+    if (progress < 0 || progress > 1 ||
+        event.clientX < x + (left - x) * progress ||
+        event.clientX > x + (right - x) * progress) {
+      showMenu(false);
+    }
+  });
   picker?.addEventListener('focusout', event => {
     if (!picker.contains(event.relatedTarget)) showMenu(false);
   });

@@ -16,7 +16,8 @@ import time
 import orca
 
 from http_client import (
-    AccessDenied, HttpClient, InvalidResponse, LightCommand, ObjectQuery, VideoClientLimit, printer_url,
+    AccessDenied, CameraOperation, HttpClient, InvalidResponse, LightCommand, ObjectQuery,
+    VideoClientLimit, camera_failure, printer_url,
 )
 
 
@@ -568,6 +569,7 @@ class Monitor:
                                 deadlines.append(keepalive_at)
                             self.condition.wait(timeout=min(deadlines) - now)
                             continue
+                camera_operation = CameraOperation.SETUP
                 try:
                     if client is None:
                         generation = selected_generation
@@ -618,6 +620,7 @@ class Monitor:
                         self._advance_video(client, generation, stream)
                         continue
                     if time.monotonic() >= keepalive_at:
+                        camera_operation = CameraOperation.START
                         client.start_monitor()
                         keepalive_at = time.monotonic() + 60
                     if not self.current(generation):
@@ -628,11 +631,11 @@ class Monitor:
                         if fetch_frame:
                             self.frame_ready = False
                     if fetch_frame:
+                        camera_operation = CameraOperation.JPEG
                         self.emit(generation, client.snapshot())
                 except Exception as error:
-                    # Do not expose exception URLs/headers, which can contain credentials.
-                    message = str(error) if isinstance(error, RuntimeError) else "Cannot reach the printer. Check its address and connection."
-                    self.emit(generation, {"camera": message, "failed": True})
+                    message, code = camera_failure(camera_operation, error)
+                    self.emit(generation, {"camera": message, "camera_code": code, "failed": True})
                     keepalive_at = 0
                     with self.condition:
                         self.frame_ready = True
