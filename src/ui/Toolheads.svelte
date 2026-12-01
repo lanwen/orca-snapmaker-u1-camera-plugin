@@ -4,11 +4,17 @@
   import { selectTool } from './tool-selection';
   let {
     stats,
+    standbyToolhead,
     hotend,
     bed,
     cavity,
-  }: { stats: PrintStats | null; hotend: Snippet; bed: Snippet; cavity: Snippet<[number]> } =
-    $props();
+  }: {
+    stats: PrintStats | null;
+    standbyToolhead: boolean;
+    hotend: Snippet;
+    bed: Snippet;
+    cavity: Snippet<[number]>;
+  } = $props();
   let root: HTMLElement;
   let dismissed = $state<number | null>(null);
   let open = $state<number | null>(null);
@@ -20,7 +26,10 @@
         : (stats?.tools?.[id] ?? { state: 'unknown' }),
     ),
   );
-  const showTabs = $derived(stats?.state !== 'standby' && stats?.state !== 'complete');
+  const showTabs = $derived(
+    standbyToolhead || (stats?.state !== 'standby' && stats?.state !== 'complete'),
+  );
+  const showTraces = $derived(showTabs && !standbyToolhead);
   const flowing = $derived(stats?.state === 'printing' && stats.phase === 'printing');
   const selection = $derived(selectTool(tools));
   const connected = $derived(selection.connected);
@@ -81,6 +90,10 @@
         left: tab.left - tooltip.left - 6,
         right: tab.right - tooltip.left + 6,
       };
+    }
+    if (!showTraces) {
+      paths = [];
+      return;
     }
     const temp = (
       root.querySelector('.current-temperature .temperature-current') ??
@@ -265,7 +278,7 @@
             <small
               >{tool.state === 'unavailable'
                 ? 'Toolhead unavailable'
-                : id === active
+                : id === active && !standbyToolhead
                   ? 'Slice: ' + (tool.material_profile ?? 'Not reported')
                   : tool.filament_present === false
                     ? 'No filament detected'
@@ -290,7 +303,7 @@
               : tool.filament_present === false
                 ? 'No filament detected · '
                 : ''}{color(tool) ? '' : 'Color not reported · '}
-            Nozzle: {tool.nozzle_diameter ?? '—'} mm<br />{slicing(tool)}
+            Nozzle: {tool.nozzle_diameter ?? '—'} mm{#if !standbyToolhead}<br />{slicing(tool)}{/if}
           </span>{/if}
       </div>
     {/each}
@@ -344,7 +357,7 @@
       {/each}
     </div>
   {/if}
-  {#if showTabs}<svg class="filament-traces" class:flowing aria-hidden="true">
+  {#if showTraces}<svg class="filament-traces" class:flowing aria-hidden="true">
       {#each paths as path}
         <path class="trace-base" data-active={path.id === active} d={path.d} stroke={path.color} />
         {#if path.active && flowing}
@@ -393,14 +406,13 @@
   #hardware-stat:not(.idle) :is(.cavity-temperature, .current-temperature) {
     grid-area: 1 / 2;
   }
-  #hardware-stat:not(.idle) .cavity-temperature {
+  #hardware-stat:is(.standby, :not(.idle)) .cavity-temperature {
     margin-left: 12px;
   }
   #hardware-stat:not(.idle) .cavity-bottom {
     align-self: end;
   }
-  #hardware-stat:has(.index-stack:not([hidden]))
-    .bed-temperature:has(:global(dd:not([hidden])))::after {
+  #hardware-stat:has(.filament-traces) .bed-temperature:has(:global(dd:not([hidden])))::after {
     content: '';
     position: absolute;
     top: 0;
@@ -837,29 +849,33 @@
   }
   #hardware-stat.standby {
     grid-column: 2;
-    grid-template-rows: auto;
-    height: auto;
     border-top: 0;
     border-left: 1px solid #ffffff28;
     padding: 0 0 0 6px;
   }
-  .standby .sheet {
-    padding: 9px 0 0;
-    gap: 12px;
+  #hardware-stat.standby:not(.idle) {
+    width: 360px;
+    max-width: 100%;
+  }
+  #hardware-stat.standby.idle {
+    grid-template-rows: auto;
+    height: auto;
+  }
+  .standby.idle .sheet {
     grid-template-columns: none;
     grid-auto-flow: column;
     grid-auto-columns: max-content;
   }
-  .standby .current-temperature {
+  .standby.idle .current-temperature {
     width: max-content;
     margin-right: 0;
     transform: none;
   }
-  .standby .current-temperature :global(.heater-temperature) {
+  .standby.idle .current-temperature :global(.heater-temperature) {
     left: auto;
     transform: none;
   }
-  .standby .current-temperature:has(:global(dd[hidden])) {
+  .standby.idle .current-temperature:has(:global(dd[hidden])) {
     display: none;
   }
   @media (max-width: 1080px), (max-height: 550px) {

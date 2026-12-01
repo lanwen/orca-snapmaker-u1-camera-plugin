@@ -1105,8 +1105,8 @@ test('idle and missing status never present old job details as current', () => {
   selectPrinter();
   publish({ generation: 1, stats: metrics });
   publish({ generation: 1, stats: { ...metrics, state: 'standby' } });
-  assert.equal(visible(element('.index-stack')), false);
-  assert.equal(document.querySelector('.filament-traces'), null);
+  assert.equal(visible(field('layers-value')), false);
+  assert.equal(visible(progress()), false);
   assert.equal(visible(field('bed-value')), true);
   publish({ generation: 1, stats: metrics });
   assert.equal(visible(element('.index-stack')), true);
@@ -1924,6 +1924,36 @@ test('tool tabs and the current heater agree when attachment evidence changes', 
       connected < 0 ? null : String(connected),
     );
   }
+});
+
+test('standby shows the numbered toolhead stack when the selected toolhead has a temperature', () => {
+  selectPrinter();
+  const toolNumber = 3;
+  const hotend = { temperature: 26, target: 0 };
+  const materialProfile = 'Previous print profile';
+  const tools: Toolhead[] = Array.from({ length: 4 }, (_, id) =>
+    id + 1 === toolNumber
+      ? { state: 'connected', heater: hotend, material_profile: materialProfile }
+      : { state: 'parked' },
+  );
+  const stats = { state: 'standby', hotend };
+  publish({ generation: 1, stats: { ...stats, tools } });
+  const tab = element('.index-tab[data-active="true"]');
+  assert.equal(visible(tab), true);
+  assert.deepEqual(numbers(tab.querySelector('b')!), [toolNumber]);
+  assert.equal(visible(field('hotend-value')), true);
+  assert.deepEqual(numbers(field('hotend-value')), [hotend.temperature]);
+  assert.equal(Boolean(document.querySelector('.filament-traces')), false);
+  assert.ok(!tab.parentElement!.textContent!.includes(materialProfile));
+
+  flushSync(() => receive({ generation: 1, stats }));
+  assert.equal(visible(element('.index-stack')), false);
+  assert.equal(visible(field('hotend-label')), true);
+
+  publish({ generation: 1, stats: { ...stats, tools: [{ state: 'connected' }] } });
+  assert.equal(visible(element('.index-stack')), false);
+  assert.equal(visible(field('hotend-value')), false);
+  assert.equal(document.querySelector('#hotend-label:not([hidden])'), null);
 });
 
 test('missing or null tools allow the hotend fallback while an empty array stays unknown', () => {

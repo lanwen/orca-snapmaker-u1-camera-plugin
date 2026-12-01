@@ -155,6 +155,7 @@ const stubImageURLs = (window) => {
       cancelled: 'cancelled',
       error: 'error',
       standby: 'standby',
+      'standby-no-nozzle': 'standby',
       unavailable: 'unavailable',
       'status-waiting': 'unavailable',
       'status-retrying': 'unavailable',

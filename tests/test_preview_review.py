@@ -196,7 +196,7 @@ class TestPreviewDriver:
     def test_idle_filament_colors_reveal_on_hover_and_focus_using_current_presence(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
                                                            "deviceScaleFactor": 1, "mobile": False})
-        for state in ('complete', 'standby'):
+        for state in ('complete', 'standby-no-nozzle'):
             client.evaluate("window.previewDriver.selectState(" + json.dumps(state) + ")")
             client.evaluate("document.activeElement?.blur()")
             client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0})
@@ -267,7 +267,7 @@ class TestPreviewDriver:
     def test_idle_column_places_inspectable_rows_beside_temperatures(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
                                                            "deviceScaleFactor": 1, "mobile": False})
-        for state in ('complete', 'standby'):
+        for state in ('complete', 'standby-no-nozzle'):
             client.evaluate("window.previewDriver.selectState(" + json.dumps(state) + ")")
             client.evaluate("document.activeElement?.blur()")
             client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0})
@@ -327,7 +327,7 @@ class TestPreviewDriver:
             client.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape"})
             assert client.evaluate("[...document.querySelectorAll('.idle-filaments .tool-tooltip')].every(e => getComputedStyle(e).visibility === 'hidden')")
 
-    @pytest.mark.parametrize('state', ['complete', 'standby'])
+    @pytest.mark.parametrize('state', ['complete', 'standby-no-nozzle'])
     def test_idle_palette_escape_survives_refresh_until_new_hover_or_focus(self, client, state):
         client.evaluate("window.previewDriver.selectState(" + json.dumps(state) + ")")
         visible = "getComputedStyle(document.querySelector('.idle-filaments')).visibility === 'visible'"

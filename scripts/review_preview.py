@@ -638,10 +638,19 @@ def review(directory, output, states, widths, gifs=False, height=900):
                 })()""")
                 if state in {"unavailable", "printer-unavailable", "status-waiting", "status-retrying", "status-no-success", "status-expired"} and client.evaluate("Boolean(document.querySelector('#hardware-stat')?.getClientRects().length)"):
                     errors.append(f"{state} at {width}px: Hardware information is visible without status")
-                if state in {"standby", "complete"} and client.evaluate("Boolean(document.querySelector('.index-stack')?.getClientRects().length || document.querySelector('.filament-traces')?.getClientRects().length)"):
-                    errors.append(f"{state} at {width}px: Toolhead tabs are visible without a running print")
-                if state in {"standby", "complete"} and client.evaluate("getComputedStyle(document.querySelector('.bed-temperature'), '::after').content !== 'none'"):
-                    errors.append(f"{state} at {width}px: Bed surface is visible without toolhead tabs")
+                if state == "standby" and not client.evaluate("""(() => {
+                  const tab = document.querySelector('.index-tab[data-active="true"]')?.getBoundingClientRect();
+                  const temperature = document.querySelector('.current-temperature .temperature-current')?.getBoundingClientRect();
+                  return tab?.width > 0 && temperature?.width > 0 &&
+                    Math.abs((tab.top + tab.bottom) - (temperature.top + temperature.bottom)) <= 2;
+                })()"""):
+                    errors.append(f"{state} at {width}px: The nozzle temperature does not align with its toolhead tab")
+                if state == "standby" and client.evaluate("Boolean(document.querySelector('.filament-traces'))"):
+                    errors.append(f"{state} at {width}px: Filament traces are visible in standby")
+                if state in {"complete", "standby-no-nozzle"} and client.evaluate("Boolean(document.querySelector('.index-stack')?.getClientRects().length || document.querySelector('.filament-traces')?.getClientRects().length)"):
+                    errors.append(f"{state} at {width}px: Toolhead tabs are visible in the idle filament view")
+                if state in {"complete", "standby", "standby-no-nozzle"} and client.evaluate("getComputedStyle(document.querySelector('.bed-temperature'), '::after').content !== 'none'"):
+                    errors.append(f"{state} at {width}px: The bed divider is visible in an idle state")
                 flow = client.evaluate("Boolean(document.querySelector('.trace-shimmer'))")
                 expected_flow = client.evaluate("window.previewDriver.sample.state === 'printing' && window.previewDriver.sample.phase === 'printing' && Boolean(document.querySelector('.chosen')?.getClientRects().length)")
                 if flow != expected_flow:

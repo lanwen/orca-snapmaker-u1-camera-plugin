@@ -149,6 +149,7 @@
   const indeterminate = $derived(preparing || (activePrint && !progress));
   const bedTemperature = $derived(temperature(stats?.bed, settled.bed));
   const hotendTemperature = $derived(temperature(hotend, settled.hotend));
+  const standbyToolhead = $derived(standby && activeTool >= 0 && hotendTemperature.visible);
   const finish = $derived(
     preparationFinish && number(stats?.planned_total)
       ? new Date(receivedAt + stats.planned_total * 1000)
@@ -289,14 +290,19 @@
       </div>
     </dl>
   </div>
-  <Toolheads {stats}>
-    {#snippet hotend()}<dd
+  <Toolheads {stats} {standbyToolhead}>
+    {#snippet hotend()}
+      {#if standby && !standbyToolhead && hotendTemperature.visible}
+        <dt id="hotend-label">Nozzle</dt>
+      {/if}
+      <dd
         id="hotend-value"
         hidden={!hotendTemperature.visible}
-        aria-label="Current toolhead temperature"
+        aria-label={standby && !standbyToolhead ? undefined : 'Current toolhead temperature'}
       >
         {@render heaterTemperature(hotendTemperature)}
-      </dd>{/snippet}
+      </dd>
+    {/snippet}
     {#snippet bed()}<dt id="bed-label" hidden={!bedTemperature.visible}>Bed</dt>
       <dd id="bed-value" hidden={!bedTemperature.visible}>
         {@render heaterTemperature(bedTemperature)}
@@ -574,7 +580,7 @@
   .temperature-arrow {
     margin-right: 3px;
   }
-  #stats #bed-label {
+  #stats :is(#bed-label, #hotend-label) {
     position: absolute;
     left: 0;
     top: 2px;
@@ -582,7 +588,7 @@
     font-size: 8px;
     line-height: 1;
   }
-  #stats #bed-label:has(+ dd .temperature-target > :not(sub)) {
+  #stats :is(#bed-label, #hotend-label):has(+ dd .temperature-target > :not(sub)) {
     top: -9px;
   }
   .bed-fans {
@@ -726,9 +732,6 @@
       width: 440px;
       grid-template-columns: minmax(0, 1fr);
     }
-    #stats[data-state='standby'] {
-      grid-template-columns: minmax(0, 1fr) max-content;
-    }
     @container stats-area (width >= 340px) {
       #stats[data-state='complete'] {
         grid-template-columns: minmax(0, 1fr) max-content;
@@ -740,6 +743,27 @@
         border-top: 0;
         padding-top: 0;
       }
+    }
+  }
+  @container stats-area (width < 540px) {
+    #stats[data-state='standby']:has(> :global(#hardware-stat:not(.idle))) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #stats[data-state='standby'] > :global(#hardware-stat:not(.idle)) {
+      grid-area: 2 / 1;
+      border-left: 0;
+      padding-left: 0;
+    }
+  }
+  @container stats-area (width < 360px) {
+    #stats[data-state='standby']:has(> :global(#hardware-stat.idle)) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #stats[data-state='standby'] > :global(#hardware-stat.idle) {
+      grid-area: 2 / 1;
+      justify-self: start;
+      border-left: 0;
+      padding-left: 0;
     }
   }
   @media (max-width: 850px) and (max-height: 550px) {
