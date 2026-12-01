@@ -168,6 +168,7 @@ def screenshot_page(camera=None):
         fixture["layer_height"] = .2 if active is not None else None
     fixtures["standby"]["tools"][0].update(filament_stage="preloaded", material=None, material_vendor=None, color=None)
     fixtures["paused"]["tools"][0].update(filament_present=False, color=None)
+    fixtures["paused"]["tools"][2].update(filament_present=True, filament_stage="preloaded")
     bootstrap = r'''
 <script>
 // Screenshot-only transport. No messages or commands reach the real printer.
