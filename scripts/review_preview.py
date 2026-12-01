@@ -195,7 +195,12 @@ def motion_style(client):
 
 def check_alignment(rows):
     for field, axes in (("bar", ("x", "y", "width")), ("estimate", ("y", "height")), ("status", ("y",))):
-        visible = [row for row in rows if row.get(field) and (field != "status" or row["bar"])]
+        visible = [
+            row for row in rows
+            if row.get(field)
+            and (field != "bar" or not row.get("completeBeside"))
+            and (field != "status" or row["bar"])
+        ]
         for axis in axes:
             coordinates = {
                 round(row[field][axis] - (row.get("footerBottom", 0) if axis == "y" else 0), 1)
@@ -543,6 +548,9 @@ def review(directory, output, states, widths, gifs=False, height=900):
                   };
                   return {footerBottom:document.querySelector('footer').getBoundingClientRect().bottom,
                     bar:rect(document.querySelector('#progress-bar')),
+                    completeBeside:matchMedia('(max-width: 850px)').matches &&
+                      document.querySelector('#stats').dataset.state === 'complete' &&
+                      getComputedStyle(document.querySelector('#hardware-stat')).gridColumnStart === '2',
                     status:rect(document.querySelector('#stats-state')),
                     estimate:rect([...document.querySelectorAll('#remaining-value,#plan-value')]
                       .find(e => e.getClientRects().length)),

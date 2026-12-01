@@ -156,12 +156,14 @@
     </div>
   </div>
   <footer>
-    <PrintStats
-      stats={camera?.stats ?? null}
-      receivedAt={camera?.statsAt ?? 0}
-      statusError={camera?.statusError ?? ''}
-      showFanIslands={!compact}
-    />
+    <div class="stats-area">
+      <PrintStats
+        stats={camera?.stats ?? null}
+        receivedAt={camera?.statsAt ?? 0}
+        statusError={camera?.statusError ?? ''}
+        showFanIslands={!compact}
+      />
+    </div>
     <div id="notice" role="status" hidden={!camera?.notice}>{camera?.notice}</div>
     <StreamControls {camera} />
   </footer>
@@ -411,7 +413,9 @@
     grid-column: 1 / -1;
     grid-row: 1;
   }
-  footer > :global(#stats) {
+  .stats-area {
+    container: stats-area / inline-size;
+    grid-column: 1;
     grid-row: 2;
   }
   footer > :global(.stream-controls) {

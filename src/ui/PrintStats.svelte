@@ -322,7 +322,6 @@
   #stats {
     position: relative;
     isolation: isolate;
-    grid-column: 1;
     display: grid;
     grid-template-columns: 146px minmax(0, 1fr) 360px;
     gap: 18px;
@@ -729,6 +728,18 @@
     }
     #stats[data-state='standby'] {
       grid-template-columns: minmax(0, 1fr) max-content;
+    }
+    @container stats-area (width >= 340px) {
+      #stats[data-state='complete'] {
+        grid-template-columns: minmax(0, 1fr) max-content;
+      }
+      #stats[data-state='complete'] > :global(#hardware-stat) {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        height: 88px;
+        border-top: 0;
+        padding-top: 0;
+      }
     }
   }
   @media (max-width: 850px) and (max-height: 550px) {

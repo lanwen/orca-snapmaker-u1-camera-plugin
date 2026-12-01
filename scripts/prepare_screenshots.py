@@ -488,7 +488,6 @@ body.screenshot-surface .fan-island { border-color:#ffffff26; background:#111820
         if state == "printing":
             showcase_style = """<style>
 body .viewer footer { grid-template-columns:minmax(0, 1fr); row-gap:54px; }
-body .viewer footer #stats { grid-column:1; grid-row:2; }
 body .viewer footer .stream-controls { grid-column:1; grid-row:1; max-width:100%; }
 body .viewer #stop { opacity:1; }
 body .viewer #camera { background:#17202be8; border-color:#ffffff40; }

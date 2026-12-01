@@ -93,6 +93,24 @@ class TestPreviewDriver:
         })()""")
         assert all(layout.values()), layout
 
+    def test_completed_print_uses_available_width_before_stacking_hardware(self, client):
+        client.evaluate("window.previewDriver.selectState('complete')")
+        client.wait_for("document.querySelector('#stats').dataset.state === 'complete'")
+        for width, beside in ((560, True), (390, False)):
+            client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900,
+                                                               "deviceScaleFactor": 1, "mobile": False})
+            layout = client.evaluate("""(() => {
+              const bar = document.querySelector('#progress-bar').getBoundingClientRect();
+              const hardware = document.querySelector('#hardware-stat').getBoundingClientRect();
+              return {
+                beside: hardware.left > bar.right && hardware.top < bar.bottom,
+                below: hardware.top > bar.bottom,
+                barWidth: bar.width,
+              };
+            })()""")
+            assert layout['beside' if beside else 'below'], layout
+            assert layout['barWidth'] >= 150, layout
+
     @pytest.mark.parametrize('width', [754, 390], ids=['short', 'narrow'])
     def test_playback_keeps_standby_card_below_play_and_at_footer_edge(self, client, width):
         client.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 448,
