@@ -22,6 +22,8 @@
   Interruptions lasting more than five seconds show a red outline and the latest error.
   A failed snapshot request, including HTTP 404, keeps the last frame visible.
   Stop and printer selection changes still clear the frame.
+- Support codes that begin with `C` identify camera failures.
+  The message shows the failed operation and the HTTP status when available.
 - The only light command is `SET_LED LED=cavity_led WHITE=0|1 SYNC=0`.
   Light status is read back from `led cavity_led`.
   The toggle also works before Play and after Stop, without starting camera monitoring.
@@ -29,6 +31,18 @@
 - HTTP redirects and environment proxies are disabled, requests have short timeouts, and HTTP response sizes are bounded.
   API keys stay in Python memory and are used to obtain a short-lived WebSocket token.
   The stock HTTP connection is unencrypted.
+
+| Code | What the plugin observed |
+|---|---|
+| `C0001` | Unknown error |
+| `C0002` | Camera setup or monitoring request timed out |
+| `C0003` | JPEG download timed out |
+| `C0004` | The system denied access or the request returned HTTP 401 or 403 |
+| `C0005` | The printer rejected the monitoring command |
+| `C0006` | The response was invalid |
+| `C0007` | The network or WebSocket connection failed |
+| `C0008` | Unexpected HTTP status |
+| `C0009` | The JPEG request returned HTTP 404 |
 
 Orca's Pages API has no tab-activation callback.
 The page uses `visibilitychange` and `pagehide` to stop playback when leaving the page.

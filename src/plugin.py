@@ -10,18 +10,40 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 
 import orca
 
 from http_client import (
-    AccessDenied, HttpClient, InvalidResponse, LightCommand, ObjectQuery, VideoClientLimit, printer_url,
+    AccessDenied, CameraOperation, ConnectionSettingsError, HttpClient, InvalidResponse,
+    LightCommand, ObjectQuery, VideoClientLimit, camera_failure, printer_url,
 )
 
 
-class UnsupportedPrinter(ValueError):
+class UnsupportedPrinter(ConnectionSettingsError):
     """The selected Prepare preset is not a Snapmaker U1."""
+
+
+def log_diagnostic(message):
+    try:
+        sys.stderr.write(f"[Snapmaker U1 Tab] {message}\n")
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+class DiagnosticThrottle:
+    def __init__(self):
+        self.next_log_at = -math.inf
+
+    def report(self, message):
+        now = time.monotonic()
+        if now < self.next_log_at:
+            return False
+        self.next_log_at = now + 60
+        log_diagnostic(message)
+        return True
 
 
 def setting(value):
@@ -530,6 +552,8 @@ class Monitor:
     def run(self):
         client, generation = None, -1
         keepalive_at = status_at = retry_at = 0
+        last_camera_failure = None
+        camera_diagnostics = DiagnosticThrottle()
         try:
             while True:
                 with self.condition:
@@ -568,6 +592,7 @@ class Monitor:
                                 deadlines.append(keepalive_at)
                             self.condition.wait(timeout=min(deadlines) - now)
                             continue
+                camera_operation = CameraOperation.SETUP
                 try:
                     if client is None:
                         generation = selected_generation
@@ -618,6 +643,7 @@ class Monitor:
                         self._advance_video(client, generation, stream)
                         continue
                     if time.monotonic() >= keepalive_at:
+                        camera_operation = CameraOperation.START
                         client.start_monitor()
                         keepalive_at = time.monotonic() + 60
                     if not self.current(generation):
@@ -628,11 +654,16 @@ class Monitor:
                         if fetch_frame:
                             self.frame_ready = False
                     if fetch_frame:
+                        camera_operation = CameraOperation.JPEG
                         self.emit(generation, client.snapshot())
+                        last_camera_failure = None
                 except Exception as error:
-                    # Do not expose exception URLs/headers, which can contain credentials.
-                    message = str(error) if isinstance(error, RuntimeError) else "Cannot reach the printer. Check its address and connection."
-                    self.emit(generation, {"camera": message, "failed": True})
+                    message, code = camera_failure(camera_operation, error)
+                    failure = (generation, code, message)
+                    if failure != last_camera_failure and self.current(generation):
+                        if camera_diagnostics.report(f"Camera failure {code}: {message}"):
+                            last_camera_failure = failure
+                    self.emit(generation, {"camera": message, "camera_code": code, "failed": True})
                     keepalive_at = 0
                     with self.condition:
                         self.frame_ready = True
@@ -668,6 +699,11 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         self.preset_connection_save_failed = False
         self.connection = None
         self.connection_revision = 0
+        self.page_activity_seen = False
+        self.connection_diagnostic = None
+        self.connection_diagnostics = DiagnosticThrottle()
+        self.reported_connection_sources = set()
+        log_diagnostic("Page capability created")
 
     def get_name(self):
         return "Snapmaker U1"
@@ -682,14 +718,22 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         return {"host": "", "allow_preset_connection": None}
 
     def get_ui(self):
+        log_diagnostic("Orca requested camera HTML")
+        self.page_activity_seen = False
+        self.reported_connection_sources.clear()
         self.invalidate_connection()
         return PAGE
 
     def invalidate_connection(self):
         self.connection = None
         self.connection_revision += 1
+        self.connection_diagnostic = None
         if self.monitor:
             self.monitor.invalidate()
+
+    def report_connection_failure(self, message):
+        if self.connection_diagnostic != message and self.connection_diagnostics.report(message):
+            self.connection_diagnostic = message
 
     def activity_target(self, monitor, token, check_config=True):
         now = time.monotonic()
@@ -714,10 +758,12 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                     effective = json.loads(self.get_config())
                     approved = dict(config, allow_preset_connection=True)
                     if effective != config and effective != approved:
-                        raise ValueError("Printer connection settings changed. Try again.")
+                        raise ConnectionSettingsError("Printer connection settings changed. Try again.")
                 except Exception as error:
                     if revision != self.connection_revision or self.monitor is not monitor:
                         return None
+                    detail = str(error) if isinstance(error, ConnectionSettingsError) else type(error).__name__
+                    self.report_connection_failure(f"Printer connection blocked: {detail}")
                     error_type = (UnsupportedPrinter if isinstance(error, UnsupportedPrinter)
                                   else ValueError if isinstance(error, ValueError) else RuntimeError)
                     # Keep public error data, not tracebacks that retain live host handles.
@@ -726,6 +772,12 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                 else:
                     if revision != self.connection_revision or self.monitor is not monitor:
                         return None
+                    source = "manual host" if effective.get("host") else "selected preset"
+                    if source not in self.reported_connection_sources:
+                        log_diagnostic(f"Printer address resolved from {source}")
+                        self.reported_connection_sources.add(source)
+                    if cached is not None and cached.error:
+                        self.connection_diagnostic = None
                     cached = Connection(effective, target, None, time.monotonic() + 2, revision)
                 # No config-change event exists; UI callbacks bound stale settings.
                 self.connection = cached
@@ -771,11 +823,11 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             allowed = choice == "yes"
             if not self.save_config(json.dumps(dict(config, allow_preset_connection=allowed))):
                 self.preset_connection_save_failed = True
-                raise ValueError('Could not save your preset access choice. Set "host" manually or reload the plugin to retry.')
+                raise ConnectionSettingsError('Could not save your preset access choice. Set "host" manually or reload the plugin to retry.')
             effective = json.loads(self.get_config()).get("allow_preset_connection")
             if effective is not allowed:
                 self.preset_connection_save_failed = True
-                raise ValueError('Could not confirm your preset access choice. Check Config or set "host" manually.')
+                raise ConnectionSettingsError('Could not confirm your preset access choice. Check Config or set "host" manually.')
             return allowed
         finally:
             self.preset_connection_prompt_open = False
@@ -792,24 +844,24 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         if not is_u1_preset(preset):
             raise UnsupportedPrinter('Cannot determine a Snapmaker U1 address. Select a U1 preset or set "host" in plugin Config.')
         if not self.allow_preset_connection(config):
-            raise ValueError('Preset connection access is disabled. Set "host" in plugin Config, '
-                             'or reset "allow_preset_connection" to null to ask again.')
+            raise ConnectionSettingsError('Preset connection access is disabled. Set "host" in plugin Config, '
+                                          'or reset "allow_preset_connection" to null to ask again.')
         # The dialog can change settings and selection; refresh config before connection fields.
         effective = json.loads(self.get_config())
         if effective.get("host"):
             return printer_url(effective["host"]), ""
         if effective.get("allow_preset_connection") is not True:
-            raise ValueError("Preset connection access is disabled.")
+            raise ConnectionSettingsError("Preset connection access is disabled.")
         bundle = orca.host.preset_bundle()
         preset = bundle.current_printer_preset()
         if selection != (setting(preset.file), setting(preset.name)) or not is_u1_preset(preset):
-            raise ValueError("Printer selection changed. Try again with the selected preset.")
+            raise ConnectionSettingsError("Printer selection changed. Try again with the selected preset.")
         address = setting(preset.config_value("print_host")) or setting(bundle.full_config_value("print_host"))
         effective = json.loads(self.get_config())
         if effective.get("host"):
             return printer_url(effective["host"]), ""
         if effective.get("allow_preset_connection") is not True:
-            raise ValueError("Preset connection access is disabled.")
+            raise ConnectionSettingsError("Preset connection access is disabled.")
         key = setting(preset.config_value("printhost_apikey")) or setting(bundle.full_config_value("printhost_apikey"))
         if not address:
             address, key = saved_connection(preset)
@@ -842,6 +894,9 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         if kind == "activity" and data.get("active") is not True:
             self.invalidate_connection()
             return
+        if kind == "activity" and not self.page_activity_seen:
+            log_diagnostic("Camera page sent activity")
+            self.page_activity_seen = True
         revision = self.connection_revision
         try:
             if kind in STREAM_COMMANDS:
@@ -876,6 +931,7 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                 return
             if monitor and monitor.invalidate(token) is None:
                 return
+            self.report_connection_failure(f"Camera page callback failed: {type(error).__name__}")
             message = str(error) if isinstance(error, ValueError) else "Cannot read the selected printer. Set host in plugin Config."
             self.post_message({"error": message, "supported": not isinstance(error, UnsupportedPrinter)})
 

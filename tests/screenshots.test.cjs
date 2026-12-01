@@ -247,6 +247,7 @@ const stubImageURLs = (window) => {
       if (state === 'stream-error') {
         assert.equal(doc.getElementById('camera').dataset.state, 'error');
         assert.match(doc.getElementById('camera').textContent, /404.*8s/);
+        assert.equal(doc.querySelector('#camera strong')?.textContent, 'C0009');
       }
       assert.equal(doc.getElementById('light-error').hidden, state !== 'light-error');
       const blocked = ['permission-denied', 'config-missing'].includes(state);
@@ -259,7 +260,7 @@ const stubImageURLs = (window) => {
       if (state === 'printer-unavailable') {
         assert.equal(doc.getElementById('image').hidden, true);
         assert.equal(doc.getElementById('camera').dataset.state, 'error');
-        assert.match(doc.getElementById('camera').textContent, /Cannot reach printer/);
+        assert.equal(doc.querySelector('#camera strong')?.textContent, 'C0002');
       }
       assert.equal(
         doc.querySelector('[data-preview-state][aria-pressed="true"]').dataset.previewState,

@@ -6,6 +6,8 @@ import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
 import type { HostMessage, OrcaBridge, PrintStats } from './types';
 
+type CameraIssue = { message: string; code?: string };
+
 function statusGuidance(category: string | undefined): string {
   switch (category) {
     case 'timeout': // The live status operation exceeded its deadline.
@@ -30,12 +32,12 @@ export class Camera {
   private mode = $state<StreamMode>(StreamMode.Snapshots);
   now = $state(Date.now());
   issueAt = $state<number | null>(null);
-  issue = $state('');
-  notice = $state('');
+  private issue = $state<CameraIssue | null>(null);
+  notice = $state<CameraIssue | null>(null);
   lightError = $state('');
   statusError = $state('');
   private noticeAt: number | null = null;
-  streamStatus = $derived.by<{ state: StreamState; text: string }>(() => {
+  streamStatus = $derived.by<{ state: StreamState; text: string; code?: string }>(() => {
     if (this.issueAt === null) {
       const { fps } = this.playback;
       const text = fps === null ? '— FPS' : fps.toFixed(1) + ' FPS';
@@ -44,7 +46,11 @@ export class Camera {
     const elapsed = Math.floor((this.now - this.issueAt) / 1000);
     const seconds = `${elapsed}s`;
     if (elapsed > 5) {
-      return { state: StreamState.Error, text: `${this.issue} · ${seconds}` };
+      return {
+        state: StreamState.Error,
+        text: `${this.issue?.message ?? 'Camera not responding'} · ${seconds}`,
+        code: this.issue?.code,
+      };
     }
     return {
       state: StreamState.Waiting,
@@ -78,7 +84,7 @@ export class Camera {
     }
     return StatusDelivery.Waiting;
   });
-  private pendingNotice = '';
+  private pendingNotice: CameraIssue | null = null;
   private generation = -1;
   private readonly strategies = {
     [StreamMode.Snapshots]: new SnapshotPlayback(),
@@ -153,7 +159,8 @@ export class Camera {
     this.light = null;
     this.lightAt = null;
     this.lightDisabled = true;
-    this.lightError = this.notice = this.pendingNotice = '';
+    this.lightError = '';
+    this.notice = this.pendingNotice = null;
     this.noticeAt = null;
   }
 
@@ -175,14 +182,14 @@ export class Camera {
       case PlaybackState.Live:
         this.now = update.at;
         this.issueAt = null;
-        this.issue = '';
+        this.issue = null;
         return;
       case PlaybackState.Interrupted:
         if (update.since === undefined) {
           this.interrupt(update.message);
         } else {
           this.issueAt ??= update.since;
-          this.issue ||= update.message;
+          this.issue ??= { message: update.message };
         }
         return;
       case PlaybackState.Failed:
@@ -199,7 +206,7 @@ export class Camera {
     this.videoAvailable = false;
     this.videoBusy = false;
     this.issueAt = null;
-    this.issue = '';
+    this.issue = null;
   };
 
   play = () => {
@@ -210,11 +217,11 @@ export class Camera {
     this.selectPlayback(
       this.strategies[StreamMode.WebRTC].supported ? StreamMode.WebRTC : StreamMode.Snapshots,
     );
-    this.notice = '';
+    this.notice = null;
     this.noticeAt = null;
-    this.pendingNotice = '';
+    this.pendingNotice = null;
     this.issueAt = this.now = Date.now();
-    this.issue = 'Camera not responding';
+    this.issue = { message: 'Camera not responding' };
     this.tick();
   };
 
@@ -236,10 +243,10 @@ export class Camera {
     }
   };
 
-  private interrupt(message: string) {
+  private interrupt(message: string, code?: string) {
     this.issueAt ??= Date.now();
     this.now = Date.now();
-    this.issue = message.replace(/\.$/, '');
+    this.issue = { message: message.replace(/\.$/, ''), code };
   }
 
   tick = () => {
@@ -298,8 +305,6 @@ export class Camera {
       this.generation = -1;
       this.resetStatus();
       this.stop();
-      this.notice = this.lightError = '';
-      this.noticeAt = null;
       this.supported = false;
       this.lightDisabled = true;
       this.tick();
@@ -317,7 +322,7 @@ export class Camera {
       this.supported = true;
       if (this.targetUnavailable) {
         this.warning = '';
-        this.notice = '';
+        this.notice = null;
         this.noticeAt = null;
       }
       this.targetUnavailable = false;
@@ -326,7 +331,7 @@ export class Camera {
         this.selectPlayback(data.mode ?? this.selectedMode, true);
         this.now = Date.now();
         this.issueAt = this.playing ? this.now : null;
-        this.issue = this.playing ? 'Camera not responding' : '';
+        this.issue = this.playing ? { message: 'Camera not responding' } : null;
       }
       this.generation = data.generation;
       this.target = data.target;
@@ -339,8 +344,6 @@ export class Camera {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
         this.resetStatus();
-        this.lightError = this.notice = '';
-        this.noticeAt = null;
         this.targetUnavailable = true;
         this.generation = -1;
         this.stop();
@@ -354,7 +357,7 @@ export class Camera {
           this.interrupt(data.error);
         } else {
           this.noticeAt ??= Date.now();
-          this.pendingNotice = data.error;
+          this.pendingNotice = { message: data.error };
         }
       }
       return;
@@ -367,7 +370,7 @@ export class Camera {
       this.lightDisabled = this.light === null;
       this.lightAt = this.light !== null ? Date.now() : null;
       if (this.light !== null) {
-        this.notice = '';
+        this.notice = null;
         this.noticeAt = null;
       }
     }
@@ -383,10 +386,10 @@ export class Camera {
     }
     if (data.failed && data.camera) {
       if (this.playing) {
-        this.interrupt(data.camera);
+        this.interrupt(data.camera, data.camera_code);
       } else {
         this.noticeAt ??= Date.now();
-        this.pendingNotice = data.camera.replace(/\.$/, '');
+        this.pendingNotice = { message: data.camera.replace(/\.$/, ''), code: data.camera_code };
       }
     }
     const { generation, type, mode, sdp, image, fps, frozen } = data;
@@ -418,7 +421,7 @@ export class Camera {
   start() {
     this.bridge.onMessage(this.receive);
     const error = (event: ErrorEvent) => {
-      this.notice = 'Player error: ' + event.message;
+      this.notice = { message: 'Player error: ' + event.message };
     };
     document.addEventListener('visibilitychange', this.tick);
     window.addEventListener('pageshow', this.tick);

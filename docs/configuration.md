@@ -37,6 +37,23 @@ The manual host does not reuse the selected preset's API key.
 For an authenticated printer, use a selected preset that exposes both the host and API key through Orca's API.
 See [connection discovery](reference.md#connection-discovery) for the API limitations.
 
+## Camera diagnostics
+
+Restart OrcaSlicer and reproduce the problem. Open **Help > Show Configuration Folder**,
+open `log`, and find the newest `python_*.log`. Include the lines beginning with
+`[Snapmaker U1 Tab]` and your OrcaSlicer and plugin versions when reporting the issue.
+
+- **Page capability created** means Orca loaded the camera tab capability.
+- **Orca requested camera HTML** means Orca asked the plugin for the tab content.
+- **Camera page sent activity** means the webview sent its first activity message back to the plugin.
+- **Printer connection blocked** gives the reason the plugin could not resolve the printer address.
+- **Camera failure** records the same code and request result shown in the camera error indicator.
+
+The plugin's diagnostic lines stay in the local log and omit printer addresses and API keys.
+Repeated failures are deduplicated. Connection and camera diagnostics can each log at most one
+failure per minute, even when the error changes during a retry.
+See the [OrcaSlicer plugin logging reference](https://github.com/OrcaSlicer/OrcaSlicer/wiki/plugin_development#how-errors-are-surfaced).
+
 ## Updates
 
 Deactivate the plugin, install the updated file, and reactivate it.

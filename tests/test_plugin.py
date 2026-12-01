@@ -42,6 +42,51 @@ class TestPageIcon:
             assert page.get_icon() == str(icon)
 
 
+def test_page_diagnostics_distinguish_missing_activity_and_blocked_connection(capsys):
+    page = plugin.U1Page()
+    page.get_config = lambda: json.dumps({"host": "http://user:private-key@printer.local"})
+    page.post_message = Mock()
+    page.get_ui()
+    startup = capsys.readouterr().err
+    assert "[Snapmaker U1 Tab] Page capability created" in startup
+    assert "[Snapmaker U1 Tab] Orca requested camera HTML" in startup
+    assert "Camera page sent activity" not in startup
+
+    activity = {"type": "activity", "active": True}
+    page.on_message(activity)
+    page.on_message(activity)
+    lines = capsys.readouterr().err.splitlines()
+    assert lines.count("[Snapmaker U1 Tab] Camera page sent activity") == 1
+    assert len(lines) == 2
+    assert "Printer connection blocked" in lines[1]
+    assert "private-key" not in lines[1]
+    assert "printer.local" not in lines[1]
+
+
+def test_page_failure_logs_are_rate_limited_when_the_reason_changes(capsys, monkeypatch):
+    page = plugin.U1Page()
+    now = 100
+    monkeypatch.setattr(plugin, "time", types.SimpleNamespace(monotonic=lambda: now))
+    config = {"host": ""}
+    page.get_config = lambda: json.dumps(config)
+    page.post_message = Mock()
+    page.selected_target = Mock(side_effect=[
+        ValueError("first failure"), PermissionError("second failure"), PermissionError("still failing"),
+    ])
+    activity = {"type": "activity", "active": True}
+    page.get_ui()
+    capsys.readouterr()
+
+    page.on_message(activity)
+    assert "Printer connection blocked: ValueError" in capsys.readouterr().err
+    now += 3
+    page.on_message(activity)
+    assert capsys.readouterr().err == ""
+    now += 60
+    page.on_message(activity)
+    assert "Printer connection blocked: PermissionError" in capsys.readouterr().err
+
+
 class Endpoint(BaseHTTPRequestHandler):
     modified = "Thu, 01 Jan 1970 00:00:00 GMT"
     requests = []
@@ -1233,11 +1278,13 @@ class TestWorkerSchedule:
         state.client.snapshot.assert_not_called()
         state.client.close.assert_called_once()
 
-    def test_factory_retry_expires_into_a_bounded_idle_wait(self, scheduled_worker):
+    def test_factory_retry_expires_into_a_bounded_idle_wait(self, scheduled_worker, capsys):
         state = scheduled_worker
         attempts = []
         def fail(*target):
             attempts.append(state.now)
+            if len(attempts) > 1:
+                raise TimeoutError("timed out")
             raise OSError("unavailable")
         state.factory.side_effect = fail
         def wait(timeout=None):
@@ -1251,7 +1298,12 @@ class TestWorkerSchedule:
         state.monitor.run()
         assert state.waits == [3, .5, 300]
         assert attempts == [100, 103]
-        assert sum(message.get("failed", False) for message in state.messages) == 2
+        failures = [message for message in state.messages if message.get("failed")]
+        assert len(failures) == 2
+        first = failures[0]
+        assert capsys.readouterr().err.splitlines() == [
+            f"[Snapmaker U1 Tab] Camera failure {first['camera_code']}: {first['camera']}"
+        ]
 
     def test_generation_change_does_not_inherit_a_failed_factory_retry(self, scheduled_worker):
         state = scheduled_worker
@@ -1921,6 +1973,31 @@ class TestWorker:
         assert not any((m.get('failed') for m in worker.messages))
         assert 'secret' not in str(worker.messages)
         client.refresh_metadata.assert_not_called()
+
+    @pytest.mark.parametrize(("method", "error", "code"), [
+        ("start_monitor", TimeoutError("token=secret"), "C0002"),
+        ("start_monitor", plugin.websocket.WebSocketBadStatusException("token=secret", 403),
+         "C0004"),
+        ("start_monitor", plugin.websocket.WebSocketBadStatusException("token=secret", 502),
+         "C0008"),
+        ("snapshot", TimeoutError("token=secret"), "C0003"),
+        ("snapshot", plugin.InvalidResponse("token=secret"), "C0006"),
+        ("snapshot", plugin.HttpStatusError(404), "C0009"),
+        ("snapshot", RuntimeError("token=secret"), "C0001"),
+    ])
+    def test_camera_failures_report_the_operation_without_exception_details(self, worker, method, error, code):
+        client = Mock()
+        client.status.return_value = {"stats": {"state": "printing"}}
+        getattr(client, method).side_effect = error
+        worker.monitor.client_factory = lambda *target: client
+        generation = worker.monitor.update(("printer", ""), playing=True)
+        eventually(lambda: any(m.get("failed") for m in worker.messages))
+
+        message = next(m for m in worker.messages if m.get("failed"))
+        assert message["generation"] == generation
+        assert message["camera_code"] == code
+        assert "secret" not in str(message)
+        assert any(m.get("stats") == {"state": "printing"} for m in worker.messages)
 
     def test_light_failure_does_not_interrupt_camera_or_expose_exception_details(self, worker):
         generation = worker.monitor.update(("printer", ""), playing=True)
