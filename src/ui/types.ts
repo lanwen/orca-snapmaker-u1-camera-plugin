@@ -98,6 +98,7 @@ export interface HostMessage {
   image?: string;
   sdp?: string;
   mode?: StreamMode;
+  video_busy?: true;
   stream_switch?: true;
 }
 

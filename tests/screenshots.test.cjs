@@ -166,6 +166,7 @@ const stubImageURLs = (window) => {
       'preparing-no-plan': 'preparing',
       'camera-webrtc': 'printing',
       'camera-snapshots': 'printing',
+      'camera-busy': 'printing',
       connecting: 'printing',
       'stream-waiting': 'printing',
       'stream-error': 'printing',

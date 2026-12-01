@@ -1685,6 +1685,28 @@ class TestWorkerPolling:
 
 
 class TestWorker:
+    def test_video_client_limit_is_reported_with_snapshot_fallback(self, make_page, worker, monkeypatch):
+        http = plugin.HttpClient("http://printer.local")
+        monkeypatch.setattr(http, "_query", lambda _: {"webcams": [
+            {"name": "case", "enabled": True, "service": "webrtc-camerastreamer", "stream_url": "/webcam/webrtc"},
+        ]})
+        monkeypatch.setattr(http, "json", lambda *_: {"error": "max clients reached"})
+        client = Mock()
+        client.status.return_value = {}
+        client.video_offer.side_effect = http.camera_video_offer
+        client.snapshot.return_value = {"image": "frame"}
+        worker.monitor.client_factory = lambda *target: client
+        page = make_page({}, {"host": "printer.local"})
+        page.monitor = worker.monitor
+
+        page.on_message({"type": "activity", "active": True, "playing": True, "mode": "webrtc"})
+        generation = worker.monitor.generation
+        eventually(lambda: any("image" in message for message in worker.messages))
+
+        assert [message for message in worker.messages if message.get("type") == "stream_mode"] == [
+            {"type": "stream_mode", "generation": generation, "mode": "snapshots", "video_busy": True},
+        ]
+
     @pytest.mark.parametrize("has_offer", [True, False])
     def test_video_announces_fallback_before_the_first_snapshot(self, make_page, worker, has_offer):
         client = Mock()

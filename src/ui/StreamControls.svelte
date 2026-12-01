@@ -125,11 +125,16 @@
             {@const details = modeDetails[mode]}
             {@const selected = camera.selectedMode === mode}
             {@const visible = selected && camera.streamVisible}
+            {@const busy = mode === StreamMode.WebRTC && camera.videoBusy}
             <button
               type="button"
-              aria-label={details.label}
+              aria-label={busy ? 'Retry WebRTC video' : details.label}
               aria-pressed={selected}
-              aria-describedby={selected ? undefined : details.estimateId}
+              aria-describedby={busy
+                ? 'video-busy-help'
+                : selected
+                  ? undefined
+                  : details.estimateId}
               onclick={() => camera?.switchStream(mode)}
             >
               <span class="mode-icon" aria-hidden="true">
@@ -146,8 +151,11 @@
               </span>
               <span class="mode-label">
                 <strong>{details.label}</strong>
-                <span>
-                  {#if visible && camera.issueAt !== null}
+                <span id={busy ? 'video-busy-help' : undefined}>
+                  {#if busy}
+                    All video slots are in use. Close any live view in the Device tab or another
+                    app.
+                  {:else if visible && camera.issueAt !== null}
                     Last image retained while the camera reconnects.
                   {:else}
                     {details.description}
@@ -155,14 +163,18 @@
                 </span>
               </span>
               <span class="mode-metrics">
-                {#if !selected}
+                {#if !selected && !busy}
                   <span id={details.estimateId}>~{details.estimatedFPS} FPS</span>
                 {:else if visible && camera.issueAt === null && camera.dimensions}
                   <span>{camera.dimensions}</span>
                 {/if}
               </span>
-              <span class="mode-check" aria-hidden="true">
-                {#if selected}<svg viewBox="0 0 20 20"><path d="m3 10 4 4 10-10" /></svg>{/if}
+              <span class="mode-check" class:retry={busy} aria-hidden="true">
+                {#if busy}
+                  <svg viewBox="0 0 20 20"><path d="M17 3v5h-5m5 0a7 7 0 1 0-.7 6.5" /></svg>
+                {:else if selected}
+                  <svg viewBox="0 0 20 20"><path d="m3 10 4 4 10-10" /></svg>
+                {/if}
               </span>
             </button>
           {/each}
@@ -363,6 +375,9 @@
   }
   .mode-check {
     color: #7abaff;
+  }
+  .mode-check.retry {
+    color: #ffbb77;
   }
   .mode-check svg {
     width: 14px;

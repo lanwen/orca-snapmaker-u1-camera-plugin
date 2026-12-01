@@ -15,7 +15,9 @@ import time
 
 import orca
 
-from http_client import AccessDenied, HttpClient, InvalidResponse, LightCommand, ObjectQuery, printer_url
+from http_client import (
+    AccessDenied, HttpClient, InvalidResponse, LightCommand, ObjectQuery, VideoClientLimit, printer_url,
+)
 
 
 class UnsupportedPrinter(ValueError):
@@ -462,14 +464,18 @@ class Monitor:
                 case "video_failed":
                     self._fall_back_to_snapshots()
 
-    def _fall_back_to_snapshots(self):
+    def _fall_back_to_snapshots(self, *, video_busy=False):
         if self.stream is not StreamPhase.SNAPSHOTS:
             self.stream = StreamPhase.SNAPSHOTS
-            self.emit(self.generation, {"type": "stream_mode", "mode": "snapshots"})
+            message = {"type": "stream_mode", "mode": "snapshots"}
+            if video_busy:
+                message["video_busy"] = True
+            self.emit(self.generation, message)
             self.condition.notify()
 
     def _advance_video(self, client, generation, stream):
         offer = None
+        video_busy = False
         try:
             if stream is StreamPhase.DISCOVER_VIDEO:
                 offer = client.video_offer()
@@ -479,13 +485,16 @@ class Monitor:
                 next_stream = StreamPhase.VIDEO
             else:
                 return
+        except VideoClientLimit:
+            next_stream = StreamPhase.SNAPSHOTS
+            video_busy = True
         except (OSError, RuntimeError):
             next_stream = StreamPhase.SNAPSHOTS
         with self.condition:
             if not self.current(generation) or self.stream is not stream:
                 return
             if next_stream is StreamPhase.SNAPSHOTS:
-                self._fall_back_to_snapshots()
+                self._fall_back_to_snapshots(video_busy=video_busy)
                 return
             self.stream = next_stream
             if offer:

@@ -3,6 +3,8 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import App from '../src/ui/App.svelte';
+import { StreamMode } from '../src/ui/playback/mode';
+import { StreamState } from '../src/ui/types';
 import type { HostMessage, OrcaBridge, Toolhead } from '../src/ui/types';
 
 let app: ReturnType<typeof mount>;
@@ -216,6 +218,37 @@ test('the FPS panel switches streams and keeps printer status', async () => {
   assert.doesNotMatch(modes()[1].textContent!, /FPS/);
   click(modes()[0]);
   assert.deepEqual(sent.at(-1), { type: 'stream_mode', mode: 'webrtc', generation: 3 });
+});
+
+test('a busy video stream stays visible and can be retried from JPEG playback', () => {
+  vi.stubGlobal('RTCPeerConnection', function () {});
+  selectPrinter();
+  click(button('play'));
+  selectPrinter(2);
+  publish({ type: 'stream_mode', generation: 2, mode: 'snapshots', video_busy: true });
+  publish({ generation: 2, image: 'fallback snapshot', fps: 5 });
+  settleFrame();
+  assert.equal(visible(image()), true);
+  assert.equal(field('camera').dataset.state, StreamState.Live);
+
+  click(field('stream-trigger'));
+  const retry = element('#stream-panel button[aria-pressed="false"]');
+  const helpId = retry.getAttribute('aria-describedby');
+  assert.ok(helpId);
+  assert.ok(field(helpId).textContent?.trim());
+  assert.ok(retry.querySelector('.mode-check svg'));
+  click(retry);
+  assert.deepEqual(sent.at(-1), { type: 'stream_mode', mode: StreamMode.WebRTC, generation: 2 });
+  publish({
+    type: 'target',
+    generation: 3,
+    target: 'Workshop printer',
+    stream_switch: true,
+    mode: 'webrtc',
+  });
+  assert.equal(document.getElementById(helpId), null);
+  publish({ type: 'stream_mode', generation: 2, mode: 'snapshots', video_busy: true });
+  assert.equal(document.getElementById(helpId), null);
 });
 
 test('the FPS panel supports hover and Escape with snapshots only', () => {
