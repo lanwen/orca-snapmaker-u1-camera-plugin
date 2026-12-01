@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- fix: identify nozzle temperature in standby (#134) ([ab66c8f](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/ab66c8f31bf64f999f5116afbbff811eae44f0b4))
+- fix: show camera error codes and request details (#133) ([2f95ba1](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/2f95ba13e86099dc3842274b95d809d2b1fe9118))
+- deps: bump jsdom from 30.1.3 to 31.0.1 (#126) ([ed4393a](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/ed4393ac95158ce0b5b7c74426b8d80f6ea0fee3))
+- deps: bump oxlint from 1.90.0 to 1.95.0 (#129) ([0b7af75](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/0b7af759815b6be2eb486800d7e99efa33f4eb62))
+
 ## 0.9.0
 
 - deps: bump svelte from 5.57.3 to 5.59.1 (#128) ([8491ef0](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/8491ef0b9bbc4b813b753028334493ac199f9930))
