@@ -1854,6 +1854,30 @@ test('toolhead details preserve reported material and expose slicing and layer h
   assert.equal(document.activeElement, tab);
 });
 
+test('feeder-only filament shows a cross by the toolhead and keeps the material visible', () => {
+  selectPrinter();
+  const tool: Toolhead = {
+    state: 'parked',
+    material: 'PLA',
+    color: '#83CEE5',
+    filament_present: true,
+    filament_stage: 'preloaded',
+  };
+  publish({ generation: 1, stats: { ...metrics, tools: [tool] } });
+  const tab = element('[data-tool="0"]');
+  assert.equal(tab.querySelector('.head-state')?.textContent?.trim(), '×');
+  assert.ok(tab.getAttribute('aria-label')?.includes('In feeder'));
+  assert.equal(tab.nextElementSibling?.querySelector('strong')?.textContent, tool.material);
+  assert.equal(
+    element('[data-swatch="0"]').getAttribute('aria-label'),
+    'Filament color ' + tool.color,
+  );
+
+  publish({ generation: 1, stats: { ...metrics, tools: [{ ...tool, filament_stage: 'loaded' }] } });
+  assert.equal(tab.querySelector('.head-state')?.textContent?.trim(), '○');
+  assert.ok(!tab.getAttribute('aria-label')?.includes('In feeder'));
+});
+
 test('tool tabs and the current heater agree when attachment evidence changes', () => {
   selectPrinter();
   const cases: [Toolhead['state'][], number, number][] = [

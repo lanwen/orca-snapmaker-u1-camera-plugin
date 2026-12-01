@@ -92,7 +92,7 @@
         id,
         d,
         color: flowing ? (color(tool) ?? '#a0aab4') : '#a0aab4',
-        active: id === connected,
+        active: id === connected && tool.filament_stage !== 'preloaded',
       };
     });
   }
@@ -165,23 +165,33 @@
   </dl>
   <div class="index-stack" hidden={!showTabs}>
     {#each tools as tool, id}
+      {@const feederOnly = tool.filament_stage === 'preloaded'}
+      {@const cross = tool.state === 'unavailable' || (feederOnly && tool.state !== 'changing')}
+      {@const label =
+        'Toolhead ' +
+        (id + 1) +
+        ' · ' +
+        status(tool) +
+        (feederOnly ? ' · In feeder' : '') +
+        ' · ' +
+        material(tool)}
       {#snippet tabContents()}
         {#if id === active}<span class="nozzle-size"
             >{tool.nozzle_diameter ?? '—'}<small>mm</small></span
           >{/if}
         <b>{id + 1}</b><span
           class="head-state"
-          class:dot={id === connected || tool.state === 'parked'}
+          class:dot={!cross && (id === connected || tool.state === 'parked')}
           class:connected={id === connected}
-          class:unavailable={tool.state === 'unavailable'}
-          style:color={id === connected ? color(tool) : undefined}
+          class:cross
+          style:color={id === connected && !cross ? color(tool) : undefined}
           aria-hidden="true"
           >{tool.state === 'changing'
             ? '↻'
-            : id === connected
-              ? '●'
-              : tool.state === 'unavailable'
-                ? '×'
+            : cross
+              ? '×'
+              : id === connected
+                ? '●'
                 : tool.state === 'parked'
                   ? '○'
                   : '?'}</span
@@ -218,7 +228,7 @@
             class="index-tab"
             data-tool={id}
             data-active={id === active}
-            aria-label={'Toolhead ' + (id + 1) + ' · ' + status(tool) + ' · ' + material(tool)}
+            aria-label={label}
             aria-describedby={'tool-details-' + id}
             aria-expanded={open === id}
             onfocus={() => (dismissed = null)}
@@ -231,12 +241,7 @@
             {@render tabContents()}
           </button>
         {:else}
-          <span
-            class="index-tab"
-            data-tool={id}
-            data-active="false"
-            role="img"
-            aria-label={'Toolhead ' + (id + 1) + ' · ' + status(tool) + ' · ' + material(tool)}
+          <span class="index-tab" data-tool={id} data-active="false" role="img" aria-label={label}
             >{@render tabContents()}</span
           >
         {/if}
@@ -267,9 +272,11 @@
             Toolhead {id + 1} · {status(tool)} · {material(tool)}{tool.material_vendor
               ? ' · ' + tool.material_vendor
               : ''}<br />
-            {tool.filament_present === false ? 'No filament detected · ' : ''}{color(tool)
-              ? ''
-              : 'Color not reported · '}
+            {feederOnly
+              ? 'In feeder · '
+              : tool.filament_present === false
+                ? 'No filament detected · '
+                : ''}{color(tool) ? '' : 'Color not reported · '}
             Nozzle: {tool.nozzle_diameter ?? '—'} mm<br />{slicing(tool)}
           </span>{/if}
       </div>
@@ -469,7 +476,7 @@
     background: #465360;
     pointer-events: none;
   }
-  .index-tab:has(.head-state.unavailable) {
+  .index-tab:has(.head-state.cross) {
     --status-clearance: 4.5px;
   }
   .index-tab[data-active='true'] {
@@ -548,14 +555,14 @@
     border: 1px solid currentColor;
     border-radius: 50%;
   }
-  .head-state.connected::after {
+  .head-state.dot.connected::after {
     background: currentColor;
   }
-  .head-state.unavailable {
+  .head-state.cross {
     font-size: 0;
   }
-  .head-state.unavailable::before,
-  .head-state.unavailable::after {
+  .head-state.cross::before,
+  .head-state.cross::after {
     content: '';
     position: absolute;
     top: 0;
@@ -565,7 +572,7 @@
     background: currentColor;
     transform: rotate(45deg);
   }
-  .head-state.unavailable::after {
+  .head-state.cross::after {
     transform: rotate(-45deg);
   }
   .nozzle-size {
