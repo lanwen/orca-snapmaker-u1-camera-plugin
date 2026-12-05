@@ -18,6 +18,7 @@
 
 <button
   id="light"
+  class="control-pill"
   type="button"
   role="switch"
   aria-label="Chamber light"
@@ -34,19 +35,14 @@
     pointer-events: auto;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border: 1px solid #ffffff30;
-    border-radius: 999px;
-    background: #161c24b3;
-    backdrop-filter: blur(12px);
-    white-space: nowrap;
+    gap: var(--pill-gap);
+    padding: var(--pill-padding-block) var(--pill-padding-inline);
   }
   .track {
     display: inline-flex;
     align-items: center;
     width: 38px;
-    height: 22px;
+    height: var(--pill-content-height);
     padding: 3px;
     background: #ffffff35;
     border-radius: 99px;
@@ -64,12 +60,5 @@
   }
   button[aria-checked='true'] .thumb {
     transform: translateX(16px);
-  }
-
-  @media (max-width: 550px) {
-    button {
-      gap: 8px;
-      padding: 8px 10px;
-    }
   }
 </style>

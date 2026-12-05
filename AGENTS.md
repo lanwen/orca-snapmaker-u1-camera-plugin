@@ -11,6 +11,9 @@ Test observable behavior; use exact strings for actual contracts, and derive com
 
 Don't run linting and formatting manually unless requested; they run through Git hooks at commit time.
 
+On macOS, run browser-launching tests outside the Codex sandbox from the first attempt.
+This includes `screenshots:review` and the full Python test suite, which launch local browsers that can abort inside the sandbox and trigger macOS crash notifications.
+
 For visual changes, use the [all-states HTML preview](docs/development.md#readme-screenshots) as the local feedback loop.
 During UI iteration, rebuild the preview, check only the changed behavior, and share `dist/screenshots/index.html`.
 Use `screenshots:review` from that guide for repeatable browser checks and captures.

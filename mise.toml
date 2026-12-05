@@ -22,6 +22,10 @@ run = "python scripts/prepare_screenshots.py"
 description = "Review prepared UI states in headless Chrome without rebuilding"
 run = "uv run --no-sync python scripts/review_preview.py"
 
+[tasks."preview:live"]
+description = "Open the built camera interface to a real printer through a local browser"
+run = "uv run --no-sync python scripts/live_preview.py"
+
 [tasks.test]
 description = "Test the built plugin and camera page"
 depends = ["setup", "build"]

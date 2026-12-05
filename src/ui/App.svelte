@@ -6,6 +6,7 @@
   import PrintState from './PrintState.svelte';
   import LightControl from './LightControl.svelte';
   import StreamControls from './StreamControls.svelte';
+  import DeviceScreen from './DeviceScreen.svelte';
   import { StatusDelivery, StreamState } from './types';
 
   const statusAnnouncements = {
@@ -54,6 +55,7 @@
       recommendation: boundary < 0 ? '' : message.slice(boundary + 2),
     };
   });
+
   onMount(() => {
     camera = new Camera(window.orca, viewport);
     return camera.start();
@@ -170,6 +172,13 @@
     </div>
     <StreamControls {camera} />
   </footer>
+  {#if camera?.deviceScreen}
+    <DeviceScreen
+      screen={camera.deviceScreen}
+      onview={camera.setDeviceScreenVisible}
+      ontouch={camera.touchDeviceScreen}
+    />
+  {/if}
 </main>
 
 <style>
