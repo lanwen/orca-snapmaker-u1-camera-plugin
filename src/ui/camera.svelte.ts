@@ -4,7 +4,13 @@ import { PlaybackState } from './playback/strategy';
 import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
 import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
-import type { HostMessage, OrcaBridge, PrintStats } from './types';
+import type {
+  DeviceScreenUpdate,
+  HostMessage,
+  OrcaBridge,
+  PrintStats,
+  ScreenTouchPhase,
+} from './types';
 
 type CameraIssue = { message: string; code?: string };
 
@@ -36,6 +42,7 @@ export class Camera {
   notice = $state<CameraIssue | null>(null);
   lightError = $state('');
   statusError = $state('');
+  deviceScreen = $state<DeviceScreenUpdate | null>(null);
   private noticeAt: number | null = null;
   streamStatus = $derived.by<{ state: StreamState; text: string; code?: string }>(() => {
     if (this.issueAt === null) {
@@ -243,6 +250,24 @@ export class Camera {
     }
   };
 
+  setDeviceScreenVisible = (visible: boolean) => {
+    if (this.active && !document.hidden && this.deviceScreen && this.generation >= 0) {
+      this.bridge.postMessage({ type: 'device_screen_view', generation: this.generation, visible });
+    }
+  };
+
+  touchDeviceScreen = (phase: ScreenTouchPhase, x: number, y: number) => {
+    if (this.active && !document.hidden && this.deviceScreen && 'image' in this.deviceScreen) {
+      this.bridge.postMessage({
+        type: 'device_screen_touch',
+        generation: this.generation,
+        phase,
+        x,
+        y,
+      });
+    }
+  };
+
   private interrupt(message: string, code?: string) {
     this.issueAt ??= Date.now();
     this.now = Date.now();
@@ -287,6 +312,7 @@ export class Camera {
   private hide = () => {
     this.stop();
     this.resetStatus();
+    this.deviceScreen = null;
     this.active = false;
     this.lightDisabled = true;
     this.bridge.postMessage({
@@ -304,6 +330,7 @@ export class Camera {
     if (data.type === 'selection_changed') {
       this.generation = -1;
       this.resetStatus();
+      this.deviceScreen = null;
       this.stop();
       this.supported = false;
       this.lightDisabled = true;
@@ -315,6 +342,9 @@ export class Camera {
         return;
       }
       const changed = this.generation !== data.generation || this.target !== data.target;
+      if (this.target !== data.target) {
+        this.deviceScreen = null;
+      }
       if (changed && !data.stream_switch) {
         this.resetStatus();
         this.videoAvailable = false;
@@ -335,15 +365,23 @@ export class Camera {
       }
       this.generation = data.generation;
       this.target = data.target;
+      if ('device_screen' in data) {
+        this.deviceScreen = data.device_screen ?? null;
+      }
       return;
     }
     if (data.generation !== undefined && data.generation !== this.generation) {
+      return;
+    }
+    if (data.type === 'device_screen' && data.generation === this.generation) {
+      this.deviceScreen = data.device_screen ?? null;
       return;
     }
     if (data.error) {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
         this.resetStatus();
+        this.deviceScreen = null;
         this.targetUnavailable = true;
         this.generation = -1;
         this.stop();

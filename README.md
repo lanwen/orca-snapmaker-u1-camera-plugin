@@ -41,6 +41,7 @@ Hover over the player to reveal Stop.
 Keyboard focus and touch also reveal the control.
 The indicator above Stop shows FPS while images arrive, an orange counter during interruptions, and a red outline with the error after five seconds.
 The light toggle works with playback started or stopped.
+With Extended Firmware, you can opt in to an interactive printer screen. See [printer screen setup](docs/configuration.md#printer-screen).
 
 During preparation, statistics show the slicer’s original print plan and an approximate “after” finish time, with a moving gradient to indicate activity.
 Elapsed time uses a stopwatch format with seconds from the latest printer update.

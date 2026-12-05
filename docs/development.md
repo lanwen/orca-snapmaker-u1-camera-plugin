@@ -70,6 +70,17 @@ These are static source checks; they do not audit dependency vulnerabilities, sc
 Formatting and lint commands target the frontend and its tests, leaving prototypes, generated files, and Python sources alone.
 The UI tests cover playback, light control, print statistics, frame acknowledgements, visibility, and printer switching.
 
+To use the full camera tab against a real printer in a browser, build the plugin and start the live preview.
+
+```sh
+mise run build
+mise run preview:live -- --printer YOUR_PRINTER_IP --device-screen
+```
+
+Open the loopback URL printed by the command.
+The preview uses the built Orca page and sends controls to the specified printer.
+Omit `--device-screen` to hide the screen.
+
 See [release automation](releases.md) for versioning and publishing.
 
 ## README screenshots
@@ -78,6 +89,8 @@ Run `mise run screenshots:prepare`, then open `dist/screenshots/index.html` in a
 Open the state picker at the right of the simulated Orca bar to choose a print state, including heating, warm preparation, unavailable estimates, errors, and idle status.
 Use the arrow buttons beside it to move to the previous or next state.
 You can also click the state button or reach it with the keyboard.
+Choose **Printer screen** to try moving, focusing, minimizing, and unlocking the simulated screen.
+Choose **Printer screen unavailable** to review the recovery hint.
 The four-state showcase remains a separate view for README screenshots.
 The four standalone views include a simulated Orca window and the selected Snapmaker U1 tab.
 They use the production camera page with fixed sample data and make no printer requests.
