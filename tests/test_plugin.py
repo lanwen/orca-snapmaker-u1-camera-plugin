@@ -7,11 +7,12 @@ import re
 import socket
 import struct
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 import sys
 import threading
 import time
 import types
+import zlib
 import pytest
 from unittest.mock import Mock, patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -134,6 +135,127 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class DeviceScreenEndpoint(Endpoint):
+    requests = []
+
+    def do_GET(self):
+        if self.path.startswith("/server/webcams/list"):
+            self.server.requests.put(self.path)
+            self.send_response(404 if self.server.advertised is None else 200)
+            self.end_headers()
+            webcam = {"name": "gui", "service": "iframe", "enabled": self.server.advertised,
+                      "stream_url": "/screen/", "snapshot_url": "/screen/snapshot"}
+            self.wfile.write(json.dumps({"result": {"webcams": [webcam]}}).encode())
+        elif self.path.startswith("/screen/snapshot"):
+            etag = self.headers.get("If-None-Match")
+            self.server.requests.put(("/screen/snapshot", etag))
+            unchanged = etag == '"screen"'
+            self.send_response(304 if unchanged else 200 if self.server.available else 503)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("ETag", '"screen"')
+            self.end_headers()
+            if self.server.available and not unchanged:
+                self.wfile.write(self.server.snapshot)
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        self.server.touches.put(self.path)
+        self.send_response(200)
+        self.end_headers()
+
+
+@pytest.mark.parametrize(("enabled", "advertised", "available"), [
+    (False, True, True),
+    (True, None, True),
+    (True, False, True),
+    (True, True, False),
+    (True, True, True),
+])
+def test_optional_device_screen_uses_the_advertised_printer_service(enabled, advertised, available):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    snapshot = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 6, 4, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(bytes(19 * 4))) + chunk(b"IEND", b""))
+    with ThreadingHTTPServer(("127.0.0.1", 0), DeviceScreenEndpoint) as server:
+        server.requests, server.touches = Queue(), Queue()
+        server.advertised, server.available, server.snapshot = advertised, available, snapshot
+        worker = threading.Thread(target=lambda: server.serve_forever(poll_interval=.01))
+        worker.start()
+        messages = Queue()
+        page = plugin.U1Page()
+        config = page.get_default_config()
+        page.get_config = lambda: json.dumps(config)
+        page.post_message = messages.put
+        try:
+            assert config["device_screen"] is False
+            config.update(host=f"http://127.0.0.1:{server.server_port}", device_screen=enabled)
+            page.on_message({"type": "activity", "active": True, "playing": False})
+            generation = messages.get(timeout=2)["generation"]
+            deadline = time.monotonic() + 2
+            received = {}
+            while time.monotonic() < deadline:
+                message = messages.get(timeout=max(.01, deadline - time.monotonic()))
+                received.update(message)
+                if "stats" in received and (not (enabled and advertised) or "device_screen" in received):
+                    break
+            if enabled:
+                assert server.requests.get(timeout=2) == "/server/webcams/list"
+            if not (enabled and advertised):
+                assert "device_screen" not in received
+                assert server.requests.empty()
+                return
+            assert received["device_screen"] == {"available": True}
+            with pytest.raises(Empty):
+                server.requests.get(timeout=.25)
+
+            def view(visible):
+                page.on_message({"type": "device_screen_view", "generation": generation, "visible": visible})
+
+            def screen_update():
+                deadline = time.monotonic() + 2
+                while True:
+                    update = messages.get(timeout=max(.01, deadline - time.monotonic()))
+                    if "device_screen" in update:
+                        return update["device_screen"]
+
+            view(True)
+            screen = screen_update()
+            if not available:
+                assert "unavailable" in screen["error"]
+                return
+            assert server.requests.get(timeout=2) == ("/screen/snapshot", None)
+            assert server.requests.get(timeout=2) == ("/screen/snapshot", '"screen"')
+            assert screen == {
+                "image": "data:image/png;base64," + base64.b64encode(snapshot).decode(),
+            }
+            def touch(phase, x, y):
+                page.on_message({"type": "device_screen_touch", "generation": generation,
+                                 "phase": phase, "x": x, "y": y})
+
+            touch("down", .25, .5)
+            assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
+            touch("move", .5, .25)
+            touch("up", .75, .25)
+            assert server.touches.get(timeout=2) == "/screen/touch?a=move&x=3&y=1"
+            assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=5&y=1"
+            touch("down", .25, .5)
+            assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
+            view(False)
+            assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=2&y=2"
+            while not server.requests.empty():
+                server.requests.get_nowait()
+            with pytest.raises(Empty):
+                server.requests.get(timeout=.25)
+            view(True)
+            assert screen_update() == screen
+        finally:
+            page.on_unload()
+            server.shutdown()
+            worker.join(2)
 
 
 class WebSocketServer(ThreadingHTTPServer):

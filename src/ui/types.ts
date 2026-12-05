@@ -101,7 +101,14 @@ export interface HostMessage {
   mode?: StreamMode;
   video_busy?: true;
   stream_switch?: true;
+  device_screen?: DeviceScreenUpdate | null;
 }
+
+export type DeviceScreenUpdate = { available: true } | { image: string } | { error: string };
+export type ScreenTouchPhase =
+  | 'down' // Start a touch at this point.
+  | 'move' // Move the active touch.
+  | 'up'; // Release the active touch.
 
 type PageMessage =
   | { type: 'activity'; active: true; playing: boolean; generation?: number; mode?: StreamMode }
@@ -109,7 +116,15 @@ type PageMessage =
   | { type: 'light'; enabled: boolean; generation: number }
   | { type: 'frame' | 'video_failed'; generation: number }
   | { type: 'video_answer'; sdp: string; generation: number }
-  | { type: 'stream_mode'; mode: StreamMode; generation: number };
+  | { type: 'stream_mode'; mode: StreamMode; generation: number }
+  | { type: 'device_screen_view'; generation: number; visible: boolean }
+  | {
+      type: 'device_screen_touch';
+      generation: number;
+      phase: ScreenTouchPhase;
+      x: number;
+      y: number;
+    };
 
 export interface OrcaBridge {
   onMessage(callback: (message: HostMessage) => void): void;

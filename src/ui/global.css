@@ -33,6 +33,24 @@ button:focus-visible {
   outline: 3px solid #68ddbd;
   outline-offset: 5px;
 }
+.control-pill {
+  --pill-gap: 10px;
+  --pill-padding-block: 10px;
+  --pill-padding-inline: 14px;
+  --pill-content-height: 22px;
+  border: 1px solid #ffffff30;
+  border-radius: 999px;
+  background: #161c24b3;
+  backdrop-filter: blur(12px);
+  white-space: nowrap;
+}
+@media (max-width: 550px) {
+  .control-pill {
+    --pill-gap: 8px;
+    --pill-padding-block: 8px;
+    --pill-padding-inline: 10px;
+  }
+}
 .sr-only {
   position: absolute;
   width: 1px;

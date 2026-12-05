@@ -107,6 +107,71 @@ const setVisible = (shown: boolean) => {
 const selectPrinter = (generation = 1, target = 'Workshop printer') =>
   publish({ type: 'target', generation, target });
 
+test('the printer screen requires a 600 ms hold and can be locked again explicitly', () => {
+  const screenImage = 'data:image/png;base64,' + btoa('printer screen');
+  selectPrinter();
+  assert.equal(document.querySelector('#device-screen'), null);
+  publish({ type: 'device_screen', generation: 1, device_screen: { available: true } });
+  click(element('#device-screen button[aria-label="Show printer screen"]'));
+  publish({ type: 'device_screen', generation: 1, device_screen: { image: screenImage } });
+  const lock = () => element('#device-screen button[aria-label*="touch" i]:not([aria-disabled])');
+  const touchscreen = element('#device-screen button[aria-label="Printer touchscreen"]');
+  const locked = () => touchscreen.getAttribute('aria-disabled') === 'true';
+  const hold = (event: 'keydown' | 'keyup') =>
+    flushSync(() => lock().dispatchEvent(new KeyboardEvent(event, { bubbles: true, key: ' ' })));
+
+  assert.equal(locked(), true);
+  hold('keydown');
+  advance(599);
+  hold('keyup');
+  advance(10);
+  assert.equal(locked(), true);
+  hold('keydown');
+  advance(600);
+  hold('keyup');
+  assert.equal(locked(), false);
+  advance(30_000);
+  assert.equal(locked(), false);
+  click(lock());
+  assert.equal(locked(), true);
+});
+
+test('the printer screen starts collapsed, restores, and discards data from another selection', () => {
+  selectPrinter(1);
+  const image = 'data:image/png;base64,QQ==';
+  publish({ type: 'device_screen', generation: 1, device_screen: { available: true } });
+  assert.equal(document.querySelector('#device-screen img'), null);
+  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: false });
+  click(element('#device-screen button[aria-label="Show printer screen"]'));
+  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  click(element('#device-screen button[aria-label="Focus printer screen"]'));
+  assert.ok(document.querySelector('#device-screen-scrim'));
+  assert.equal(
+    document.querySelector('#device-screen button[aria-label="Move printer screen"]'),
+    null,
+  );
+  click(element('#device-screen button[aria-label="Collapse printer screen"]'));
+  assert.equal(document.querySelector('#device-screen img'), null);
+  assert.equal(document.querySelector('#device-screen-scrim'), null);
+  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: false });
+  click(element('#device-screen button[aria-label="Show printer screen"]'));
+  assert.ok(document.querySelector('#device-screen button[aria-label="Move printer screen"]'));
+  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: true });
+  assert.equal(document.querySelector('#device-screen img'), null);
+  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  assert.ok(document.querySelector('#device-screen img'));
+
+  publish({ type: 'selection_changed' });
+  selectPrinter(2);
+  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  assert.equal(document.querySelector('#device-screen'), null);
+  const error = 'Printer screen unavailable. Check the printer connection.';
+  publish({ type: 'device_screen', generation: 2, device_screen: { error } });
+  click(element('#device-screen button[aria-label="Show printer screen"]'));
+  assert.equal(element('#device-screen [role="status"]').textContent?.trim(), error);
+  assert.equal(document.querySelector('#device-screen img'), null);
+});
+
 test('failed WebRTC playback falls back to snapshots for the same session', async () => {
   const peer = {
     close: vi.fn(),
