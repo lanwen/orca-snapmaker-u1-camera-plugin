@@ -487,6 +487,7 @@
     frameHeight = 0;
     gripHeight = 0;
     if (collapsed) {
+      locked = true;
       collapsedPosition = undefined;
     }
     focused = false;

@@ -534,6 +534,15 @@ def check_device_screen(client, state):
         await nextFrame();
       }
       const beforeMinimize = surface.getBoundingClientRect();
+      const screen = () => card.querySelector('button[aria-label="Printer touchscreen"]');
+      if (image) {
+        const lock = card.querySelector('button[aria-label="Hold to enable touch"]');
+        lock.focus();
+        lock.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true}));
+        await new Promise(resolve => setTimeout(resolve, 650));
+        lock.dispatchEvent(new KeyboardEvent('keyup', {key:' ', bubbles:true}));
+        if (screen()?.getAttribute('aria-disabled') !== 'false') return 'Holding the lock must enable touch';
+      }
       card.querySelector('button[aria-label="Collapse printer screen"]').click();
       if (checkMinimizeMotion) {
         await nextFrame();
@@ -583,6 +592,9 @@ def check_device_screen(client, state):
       restore.click();
       await settleSize();
       if (!collapsed) return 'Collapsed screen pill must match the Light control and dock beside it or below the header';
+      if (image && screen()?.getAttribute('aria-disabled') !== 'true') {
+        return 'Reopening a minimized printer screen must require unlocking touch again';
+      }
       const restored = card.getBoundingClientRect();
       const fromRight = pill.right - restored.width;
       const left = Math.max(8, Math.min(fromRight >= 8 ? fromRight : pill.left, innerWidth - restored.width - 8));
