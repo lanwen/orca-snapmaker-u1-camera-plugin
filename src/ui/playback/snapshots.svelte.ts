@@ -1,3 +1,4 @@
+import { ImageFrame } from '../image-frame';
 import { PlaybackState } from './strategy';
 import type { PlaybackStrategy, PlaybackUpdate } from './strategy';
 
@@ -10,7 +11,7 @@ export class SnapshotPlayback implements PlaybackStrategy {
   fps = $state(0);
   dimensions = $state('');
   private lastFrame = 0;
-  private frameURL: string | null = null;
+  private readonly frame = new ImageFrame(this.element);
 
   constructor() {
     this.element.id = 'image';
@@ -18,17 +19,8 @@ export class SnapshotPlayback implements PlaybackStrategy {
     this.element.hidden = true;
   }
 
-  private releaseFrame() {
-    this.element.onload = this.element.onerror = null;
-    if (this.frameURL !== null) {
-      URL.revokeObjectURL(this.frameURL);
-    }
-    this.frameURL = null;
-  }
-
   reset() {
-    this.releaseFrame();
-    this.element.removeAttribute('src');
+    this.frame.clear();
     this.element.hidden = true;
     this.visible = false;
     this.dimensions = '';
@@ -36,33 +28,15 @@ export class SnapshotPlayback implements PlaybackStrategy {
   }
 
   show({ image, fps = 0, frozen }: SnapshotFrame, settled: (update: PlaybackUpdate) => void) {
-    this.releaseFrame();
-    const failed = () => {
-      this.reset();
-      settled({
-        state: PlaybackState.Interrupted,
-        message: 'Could not display camera image',
-      });
-    };
-    let url: string;
-    try {
-      const prefix = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(image);
-      if (!prefix) {
-        throw new Error('Invalid camera image');
-      }
-      const bytes = Uint8Array.from(atob(image.slice(prefix[0].length)), (c) => c.charCodeAt(0));
-      url = URL.createObjectURL(new Blob([bytes], { type: prefix[1] }));
-    } catch {
-      failed();
-      return;
-    }
-    this.frameURL = url;
-    // Revocable URLs keep WebKit from retaining each frame's encoded data URL.
-    this.element.onload = () => {
-      if (this.frameURL !== url) {
+    this.frame.show(image, (loaded) => {
+      if (!loaded) {
+        this.reset();
+        settled({
+          state: PlaybackState.Interrupted,
+          message: 'Could not display camera image',
+        });
         return;
       }
-      this.releaseFrame();
       const { naturalWidth: width, naturalHeight: height } = this.element;
       this.lastFrame = Date.now();
       this.element.hidden = false;
@@ -74,14 +48,7 @@ export class SnapshotPlayback implements PlaybackStrategy {
       } else {
         settled({ state: PlaybackState.Live, at: this.lastFrame });
       }
-    };
-    this.element.onerror = () => {
-      if (this.frameURL !== url) {
-        return;
-      }
-      failed();
-    };
-    this.element.src = url;
+    });
   }
 
   sample(now: number): PlaybackUpdate | undefined {

@@ -477,6 +477,39 @@ def check_fan_hover(client):
 
 
 def check_device_screen(client, state):
+    client.evaluate("""(async () => {
+      const card = document.querySelector('#device-screen');
+      const collapse = card?.querySelector('[aria-label="Collapse printer screen"]');
+      if (!collapse) return;
+      collapse.click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const animations = card.querySelector('.screen-motion').getAnimations();
+      await Promise.allSettled(animations.map(animation => animation.finished));
+    })()""")
+    if client.evaluate("innerWidth > 1080 && innerHeight > 550"):
+        problem = client.evaluate("""(async () => {
+          const header = document.querySelector('header');
+          const summary = header.firstElementChild;
+          const light = document.querySelector('#light');
+          const card = document.querySelector('#device-screen');
+          const layout = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const besideLight = () => {
+            const pill = card.getBoundingClientRect();
+            const lamp = light.getBoundingClientRect();
+            return Math.abs(pill.top - lamp.top) <= 1 && pill.right <= lamp.left;
+          };
+          if (!besideLight()) return 'The desktop pill must start beside the Light control';
+          summary.style.minWidth = (light.getBoundingClientRect().left - summary.getBoundingClientRect().left - 40) + 'px';
+          await layout();
+          const pill = card.getBoundingClientRect();
+          const fellBelow = pill.top >= header.getBoundingClientRect().bottom &&
+            Math.abs(pill.right - light.getBoundingClientRect().right) <= 1;
+          summary.style.removeProperty('min-width');
+          await layout();
+          return fellBelow && besideLight() ? '' : 'The pill must follow available header space as the title grows and shrinks';
+        })()""")
+        if problem:
+            raise ValueError(problem)
     client.evaluate("""document.querySelector('#device-screen [aria-label="Show printer screen"]')?.click()""")
     if state == "device-screen":
         client.wait_for("document.querySelector('#device-screen img')?.naturalWidth > 0")

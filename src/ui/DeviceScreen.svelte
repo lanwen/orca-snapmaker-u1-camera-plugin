@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import type { DeviceScreenUpdate, ScreenTouchPhase } from './types';
+  import type { Attachment } from 'svelte/attachments';
+  import { ImageFrame } from './image-frame';
+  import type { DeviceScreenFrame, DeviceScreenUpdate, ScreenTouchPhase } from './types';
 
   const unlockMs = 600;
   const frameRadius = 15;
@@ -9,30 +11,30 @@
 
   let {
     screen,
+    onframe,
     onview,
     ontouch,
+    attachDock,
   }: {
     screen: DeviceScreenUpdate;
+    onframe: (frame: DeviceScreenFrame, loaded: boolean) => void;
     onview: (visible: boolean) => void;
     ontouch: (phase: ScreenTouchPhase, x: number, y: number) => void;
+    attachDock: Attachment<HTMLElement>;
   } = $props();
 
   type Position = { x: number; y: number };
   let collapsed = $state(true);
   let focused = $state(false);
-  let dismissedFrame = $state.raw<DeviceScreenUpdate>();
-  let invalidImage = $state('');
+  let invalidFrame = $state<number>();
   let locked = $state(true);
   let holding = $state(false);
   let prompted = $state(false);
   let floatingPosition = $state<Position>();
   let collapsedPosition = $state<Position>();
-  let dockPosition = $state<Position>();
   let restoreFrom: DOMRect | undefined;
-  const manualPosition = $derived(
-    collapsed ? collapsedPosition : focused ? undefined : floatingPosition,
-  );
-  const position = $derived(manualPosition ?? (collapsed ? dockPosition : undefined));
+  const position = $derived(collapsed ? collapsedPosition : focused ? undefined : floatingPosition);
+  const docked = $derived(collapsed && !position);
   let card: HTMLElement;
   let surface: HTMLDivElement;
   let layoutChange = 0;
@@ -86,11 +88,11 @@
   const focusLabel = $derived(
     focused ? 'Return printer screen to floating view' : 'Focus printer screen',
   );
-  const image = $derived('image' in screen && screen !== dismissedFrame ? screen.image : '');
+  const frame = $derived(!collapsed && 'image' in screen ? screen : undefined);
   const failure = $derived(
     'error' in screen
       ? screen.error
-      : image && image === invalidImage
+      : frame && frame.frame_id === invalidFrame
         ? 'Printer screen unavailable. The image could not be displayed.'
         : '',
   );
@@ -105,38 +107,35 @@
   );
 
   $effect(() => {
-    if (!image || failure) {
+    if (!frame || failure) {
       cancelHold();
       finishTouch();
     }
   });
 
+  function attachFrame(element: HTMLImageElement) {
+    const loader = new ImageFrame(element);
+    $effect(() => {
+      const current = frame;
+      if (current) {
+        loader.show(current.image, (loaded) => {
+          if (current !== frame) {
+            return;
+          }
+          if (!loaded) {
+            invalidFrame = current.frame_id;
+          }
+          onframe(current, loaded);
+        });
+      }
+    });
+    return () => loader.clear();
+  }
+
   $effect(() => {
     if (!collapsed && !focused && frameWidth && frameHeight) {
       untrack(fit);
     }
-  });
-
-  $effect(() => {
-    if (!collapsed || collapsedPosition) {
-      return;
-    }
-    const viewer = card.closest('main');
-    const header = viewer?.querySelector('header');
-    const light = header?.querySelector('#light');
-    if (!viewer || !header || !light) {
-      return;
-    }
-    const observer = new ResizeObserver(dock);
-    observer.observe(header);
-    observer.observe(light);
-    observer.observe(card);
-    viewer.addEventListener('scroll', dock);
-    dock();
-    return () => {
-      observer.disconnect();
-      viewer.removeEventListener('scroll', dock);
-    };
   });
 
   function cancelHold() {
@@ -145,7 +144,7 @@
   }
 
   function startHold() {
-    if (!locked || holding || !image || failure) {
+    if (!locked || holding || !frame || failure) {
       return;
     }
     holding = true;
@@ -297,38 +296,6 @@
     }
   }
 
-  function dock() {
-    const header = card.closest('main')?.querySelector('header');
-    const light = header?.querySelector('#light');
-    if (!header || !light) {
-      return;
-    }
-    const gap = 8;
-    const { width, height } = card.getBoundingClientRect();
-    const lamp = light.getBoundingClientRect();
-    const lightArea = light.parentElement!.getBoundingClientRect();
-    const left = lightArea.left - gap - width;
-    const top = lamp.top + (lamp.height - height) / 2;
-    const neighbors = [header.firstElementChild, header.querySelector('.fan-islands')];
-    const fitsBesideLight =
-      left >= gap &&
-      neighbors.every((element) => {
-        if (!element) {
-          return true;
-        }
-        const bounds = element.getBoundingClientRect();
-        return (
-          bounds.right <= left - gap ||
-          bounds.left >= left + width + gap ||
-          bounds.bottom <= top ||
-          bounds.top >= top + height
-        );
-      });
-    dockPosition = fitsBesideLight
-      ? boundedPosition(left, top)
-      : boundedPosition(lamp.right - width, header.getBoundingClientRect().bottom + gap);
-  }
-
   function startDrag(event: PointerEvent) {
     if (event.button !== 0 || !event.isPrimary) {
       return;
@@ -381,10 +348,8 @@
         fromRight >= 8 ? fromRight : restoreFrom.left,
         restoreFrom.top,
       );
-    } else if (manualPosition) {
-      move(manualPosition.x, manualPosition.y);
-    } else if (collapsed) {
-      dock();
+    } else if (position) {
+      move(position.x, position.y);
     }
   }
 
@@ -481,7 +446,6 @@
     const change = beginSizeChange();
     stopHolding();
     restoreFrom = collapsed ? card.getBoundingClientRect() : undefined;
-    dismissedFrame = screen;
     collapsed = !collapsed;
     frameWidth = 0;
     frameHeight = 0;
@@ -565,6 +529,7 @@
   aria-modal={focused || undefined}
   aria-label="Printer screen"
   class:focused
+  class:docked
   class:minimized={collapsed}
   class:positioned={position !== undefined}
   style:--screen-left={position && `${position.x}px`}
@@ -576,6 +541,7 @@
   bind:this={card}
   bind:offsetWidth={frameWidth}
   bind:offsetHeight={frameHeight}
+  {@attach docked ? attachDock : undefined}
 >
   <div class="screen-motion" bind:this={surface}>
     {#if collapsed}
@@ -627,7 +593,7 @@
             </span>
           </button>
         </div>
-        {#if image && !failure}
+        {#if frame && !failure}
           <button
             class="lock"
             class:enabled={!locked}
@@ -672,7 +638,7 @@
         </svg>
       {/if}
       <div class="panel">
-        {#if image && !failure}
+        {#if frame && !failure}
           <button
             class="screen"
             class:enabled={!locked}
@@ -688,12 +654,7 @@
             onlostpointercapture={finishTouch}
             oncontextmenu={(event) => event.preventDefault()}
           >
-            <img
-              alt="Live printer screen"
-              draggable="false"
-              src={image}
-              onerror={() => (invalidImage = image)}
-            />
+            <img alt="Live printer screen" draggable="false" {@attach attachFrame} />
             {#if touchPoint}
               <span class="touch-feedback" class:touching aria-hidden="true">
                 <svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
@@ -739,6 +700,7 @@
     inset: var(--viewer-top, 0px) 0 0;
     z-index: 4;
     background: #060709b3;
+    pointer-events: auto;
   }
   #device-screen {
     --card: #15171b;
@@ -762,6 +724,7 @@
     z-index: 5;
     display: flex;
     color: #eef0f3;
+    pointer-events: auto;
     filter: drop-shadow(0 12px 24px #0008);
   }
   #device-screen.focused {

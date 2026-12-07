@@ -266,10 +266,12 @@ class HttpClient:
         self.closed = False
 
     @contextmanager
-    def operation(self):
+    def operation(self, *, deadline=None):
         with self.operation_lock:
-            deadline = min((active.deadline for active in self.operations), default=None)
-            operation = NetworkOperation(NETWORK_TIMEOUT, deadline)
+            deadlines = [active.deadline for active in self.operations]
+            if deadline is not None:
+                deadlines.append(deadline)
+            operation = NetworkOperation(NETWORK_TIMEOUT, min(deadlines, default=None))
             if self.closed:
                 operation.cancel()
             self.operations.add(operation)
@@ -441,9 +443,9 @@ class HttpClient:
             next_etag = None
         return DeviceScreenSnapshot(data, next_etag, width, height)
 
-    def touch_device_screen(self, phase, x, y):
+    def touch_device_screen(self, phase, x, y, *, deadline=None):
         self._request(f"/screen/touch?a={phase}&x={x}&y={y}", method="POST",
-                      success_statuses=(200, 204))
+                      success_statuses=(200, 204), deadline=deadline)
 
     def websocket_url(self) -> str:
         suffix = ""
@@ -468,7 +470,7 @@ class HttpClient:
         return data, modified
 
     def _request(self, path, payload=None, limit=512_000, *, method=None,
-                 request_headers=None, response_header="Last-Modified", success_statuses=(200,)):
+                 request_headers=None, response_header="Last-Modified", success_statuses=(200,), deadline=None):
         connection_type = (http.client.HTTPSConnection if self.parts.scheme == "https"
                            else http.client.HTTPConnection)
         conn = connection_type(self.parts.hostname, self.parts.port, timeout=2)
@@ -482,7 +484,7 @@ class HttpClient:
         if request_headers:
             headers.update(request_headers)
         try:
-            with self.operation() as operation:
+            with self.operation(deadline=deadline) as operation:
                 def connect():
                     conn.sock = operation.connect(self.parts.hostname,
                                                   self.parts.port or conn.default_port,

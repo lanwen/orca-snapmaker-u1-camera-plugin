@@ -109,11 +109,22 @@ const selectPrinter = (generation = 1, target = 'Workshop printer') =>
 
 test('the printer screen requires a 600 ms hold and can be locked again explicitly', () => {
   const screenImage = 'data:image/png;base64,' + btoa('printer screen');
-  selectPrinter();
+  const screen_generation = 42;
+  publish({ type: 'target', generation: 1, target: 'Workshop printer', screen_generation });
   assert.equal(document.querySelector('#device-screen'), null);
-  publish({ type: 'device_screen', generation: 1, device_screen: { available: true } });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 0,
+    device_screen: { available: true },
+  });
   click(element('#device-screen button[aria-label="Show printer screen"]'));
-  publish({ type: 'device_screen', generation: 1, device_screen: { image: screenImage } });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 1,
+    device_screen: { image: screenImage, frame_id: 1 },
+  });
   const lock = () => element('#device-screen button[aria-label*="touch" i]:not([aria-disabled])');
   const touchscreen = element('#device-screen button[aria-label="Printer touchscreen"]');
   const locked = () => touchscreen.getAttribute('aria-disabled') === 'true';
@@ -137,13 +148,32 @@ test('the printer screen requires a 600 ms hold and can be locked again explicit
 });
 
 test('the printer screen starts collapsed, restores, and discards data from another selection', () => {
-  selectPrinter(1);
+  const screen_generation = 42;
+  const target = 'Workshop printer';
+  publish({ type: 'target', generation: 1, target, screen_generation });
   const image = 'data:image/png;base64,QQ==';
-  publish({ type: 'device_screen', generation: 1, device_screen: { available: true } });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 0,
+    device_screen: { available: true },
+  });
   assert.equal(document.querySelector('#device-screen img'), null);
-  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: false });
+  assert.deepEqual(sent.at(-1), {
+    type: 'device_screen_view',
+    screen_generation,
+    screen_view: 0,
+    visible: false,
+  });
   click(element('#device-screen button[aria-label="Show printer screen"]'));
-  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 1,
+    device_screen: { image, frame_id: 1 },
+  });
+  publish({ type: 'target', generation: 2, target, screen_generation, stream_switch: true });
+  assert.ok(document.querySelector('#device-screen img'));
   click(element('#device-screen button[aria-label="Focus printer screen"]'));
   assert.ok(document.querySelector('#device-screen-scrim'));
   assert.equal(
@@ -153,23 +183,159 @@ test('the printer screen starts collapsed, restores, and discards data from anot
   click(element('#device-screen button[aria-label="Collapse printer screen"]'));
   assert.equal(document.querySelector('#device-screen img'), null);
   assert.equal(document.querySelector('#device-screen-scrim'), null);
-  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: false });
+  assert.deepEqual(sent.at(-1), {
+    type: 'device_screen_view',
+    screen_generation,
+    screen_view: 2,
+    visible: false,
+  });
+  advance(1000);
+  assert.deepEqual(sent.at(-1), {
+    type: 'activity',
+    active: true,
+    playing: false,
+    generation: 2,
+    screen_generation,
+    screen_view: 2,
+    screen_visible: false,
+  });
   click(element('#device-screen button[aria-label="Show printer screen"]'));
   assert.ok(document.querySelector('#device-screen button[aria-label="Move printer screen"]'));
-  assert.deepEqual(sent.at(-1), { type: 'device_screen_view', generation: 1, visible: true });
+  assert.deepEqual(sent.at(-1), {
+    type: 'device_screen_view',
+    screen_generation,
+    screen_view: 3,
+    visible: true,
+  });
   assert.equal(document.querySelector('#device-screen img'), null);
-  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 3,
+    device_screen: { image, frame_id: 2 },
+  });
   assert.ok(document.querySelector('#device-screen img'));
 
   publish({ type: 'selection_changed' });
-  selectPrinter(2);
-  publish({ type: 'device_screen', generation: 1, device_screen: { image } });
+  publish({ type: 'target', generation: 3, target, screen_generation: screen_generation + 1 });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 3,
+    device_screen: { image, frame_id: 3 },
+  });
   assert.equal(document.querySelector('#device-screen'), null);
   const error = 'Printer screen unavailable. Check the printer connection.';
-  publish({ type: 'device_screen', generation: 2, device_screen: { error } });
+  publish({
+    type: 'device_screen',
+    screen_generation: screen_generation + 1,
+    screen_view: 0,
+    device_screen: { error },
+  });
   click(element('#device-screen button[aria-label="Show printer screen"]'));
   assert.equal(element('#device-screen [role="status"]').textContent?.trim(), error);
   assert.equal(document.querySelector('#device-screen img'), null);
+});
+
+test('screen support can be withdrawn after changing views', () => {
+  const screen_generation = 42;
+  publish({ type: 'target', generation: 1, target: 'Workshop printer', screen_generation });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 0,
+    device_screen: { available: true },
+  });
+  const show = () => click(element('#device-screen button[aria-label="Show printer screen"]'));
+  show();
+  click(element('#device-screen button[aria-label="Collapse printer screen"]'));
+  show();
+
+  const withdrawal = { type: 'device_screen', screen_view: 1, device_screen: null } as const;
+  publish({ ...withdrawal, screen_generation: screen_generation - 1 });
+  assert.ok(document.querySelector('#device-screen'));
+  publish({ ...withdrawal, screen_generation });
+  assert.equal(document.querySelector('#device-screen'), null);
+});
+
+test('screen frames settle once and expire when the screen is hidden', () => {
+  const screen_generation = 42;
+  publish({ type: 'target', generation: 1, target: 'Workshop printer', screen_generation });
+  publish({
+    type: 'device_screen',
+    screen_generation,
+    screen_view: 0,
+    device_screen: { available: true },
+  });
+  const show = () => click(element('#device-screen button[aria-label="Show printer screen"]'));
+  const sendFrame = (screen_view: number, frame_id: number) =>
+    publish({
+      type: 'device_screen',
+      screen_generation,
+      screen_view,
+      device_screen: { image: 'data:image/png;base64,QQ==', frame_id },
+    });
+  const acknowledgments = () => sent.filter((message) => message.type === 'device_screen_frame');
+
+  show();
+  sendFrame(1, 1);
+  const firstFrame = element('#device-screen img') as HTMLImageElement;
+  assert.equal(new URL(firstFrame.src).protocol, 'blob:');
+  assert.equal(activeURLs.size, 1);
+  assert.equal(acknowledgments().length, 0);
+  flushSync(() => firstFrame.dispatchEvent(new Event('load')));
+  flushSync(() => firstFrame.dispatchEvent(new Event('load')));
+  assert.equal(activeURLs.size, 0);
+  assert.deepEqual(acknowledgments(), [
+    {
+      type: 'device_screen_frame',
+      screen_generation,
+      screen_view: 1,
+      frame_id: 1,
+      loaded: true,
+    },
+  ]);
+  advance(1000);
+  assert.deepEqual(sent.at(-1), {
+    type: 'activity',
+    active: true,
+    playing: false,
+    generation: 1,
+    screen_generation,
+    screen_view: 1,
+    screen_visible: true,
+    screen_frame: { frame_id: 1, loaded: true },
+  });
+
+  sendFrame(1, 2);
+  const pendingFrame = element('#device-screen img');
+  click(element('#device-screen button[aria-label="Collapse printer screen"]'));
+  assert.equal(activeURLs.size, 0);
+  show();
+  sendFrame(1, 2);
+  assert.equal(document.querySelector('#device-screen img'), null);
+  flushSync(() => pendingFrame.dispatchEvent(new Event('load')));
+  assert.equal(acknowledgments().length, 1);
+
+  sendFrame(3, 3);
+  const brokenFrame = element('#device-screen img');
+  flushSync(() => brokenFrame.dispatchEvent(new Event('error')));
+  assert.equal(activeURLs.size, 0);
+  assert.deepEqual(acknowledgments().at(-1), {
+    type: 'device_screen_frame',
+    screen_generation,
+    screen_view: 3,
+    frame_id: 3,
+    loaded: false,
+  });
+
+  sendFrame(3, 4);
+  const hiddenFrame = element('#device-screen img');
+  assert.equal(activeURLs.size, 1);
+  setVisible(false);
+  assert.equal(activeURLs.size, 0);
+  flushSync(() => hiddenFrame.dispatchEvent(new Event('error')));
+  assert.equal(acknowledgments().length, 2);
 });
 
 test('failed WebRTC playback falls back to snapshots for the same session', async () => {

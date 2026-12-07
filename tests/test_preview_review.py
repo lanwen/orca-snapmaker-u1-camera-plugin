@@ -93,6 +93,29 @@ class TestPreviewDriver:
         })()""")
         assert all(layout.values()), layout
 
+    def test_short_view_keeps_printer_screen_dock_visible_below_controls(self, client):
+        client.call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 160,
+                                                           "deviceScaleFactor": 1, "mobile": False})
+        client.evaluate("window.previewDriver.selectState('device-screen')")
+        client.wait_for("""Boolean(document.querySelector('[aria-label="Show printer screen"]'))""")
+        layout = client.evaluate("""(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const button = document.querySelector('[aria-label="Show printer screen"]');
+          const pill = button.closest('#device-screen').getBoundingClientRect();
+          const viewer = document.querySelector('.viewer').getBoundingClientRect();
+          const fans = document.querySelector('.header-fans').getBoundingClientRect();
+          const light = document.querySelector('#light').getBoundingClientRect();
+          const bounds = button.getBoundingClientRect();
+          const hit = document.elementFromPoint((bounds.left + bounds.right) / 2,
+            (bounds.top + bounds.bottom) / 2);
+          return {
+            visible: pill.top >= viewer.top && pill.bottom <= viewer.bottom,
+            clear: pill.top >= Math.max(fans.bottom, light.bottom),
+            clickable: button.contains(hit),
+          };
+        })()""")
+        assert all(layout.values()), layout
+
     def test_completed_print_uses_available_width_before_stacking_hardware(self, client):
         client.evaluate("window.previewDriver.selectState('complete')")
         client.wait_for("document.querySelector('#stats').dataset.state === 'complete'")

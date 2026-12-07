@@ -15,6 +15,14 @@ HTTP_IMPORT = """from http_client import (
     AccessDenied, CameraOperation, ConnectionSettingsError, HttpClient, InvalidResponse,
     LightCommand, ObjectQuery, VideoClientLimit, camera_failure, printer_url,
 )"""
+SCREEN_IMPORT = "from device_screen import DeviceScreenMonitor"
+SCREEN_HTTP_IMPORT = "from http_client import HttpClient"
+
+
+def replace_import(source, import_line, replacement):
+    if source.count(import_line) != 1:
+        raise ValueError(f"Expected exactly one import matching {import_line.splitlines()[0]!r}")
+    return source.replace(import_line, replacement)
 
 
 def build(output_dir=ROOT / "dist", release_tag=None):
@@ -32,10 +40,11 @@ def build(output_dir=ROOT / "dist", release_tag=None):
     # Match Orca's tab label color in both selected and unselected states.
     icon = icon.replace("#249b7c", "#FEFEFE")
     source = source.replace(ICON_MARKER, "ICON = " + repr(icon))
-    if source.count(HTTP_IMPORT) != 1:
-        raise ValueError("Plugin source must contain exactly one HTTP client import")
     transport = (ROOT / "src/http_client.py").read_text(encoding="utf-8")
-    source = source.replace(HTTP_IMPORT, transport)
+    screen = (ROOT / "src/device_screen.py").read_text(encoding="utf-8")
+    screen = replace_import(screen, SCREEN_HTTP_IMPORT + "\n", "")
+    source = replace_import(source, HTTP_IMPORT, transport)
+    source = replace_import(source, SCREEN_IMPORT, screen)
     page = (ROOT / "dist/ui/camera.html").read_text(encoding="utf-8")
     metadata = [
         '# /// script',

@@ -1,11 +1,12 @@
 """Serve the built Orca page and connect it to one printer from a local browser."""
 
 import argparse
+from collections import OrderedDict
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Empty
 import re
 import sys
 import threading
@@ -16,6 +17,7 @@ from prepare_screenshots import authorize_preview_scripts
 
 
 ROOT = Path(__file__).resolve().parents[1]
+MAX_PENDING_MESSAGES = 32
 BRIDGE = """
 <script>
 (() => {
@@ -67,9 +69,43 @@ def load_plugin():
     return plugin
 
 
+class PreviewMessages:
+    def __init__(self):
+        self.pending = OrderedDict()
+        self.ready = threading.Condition()
+        self.closed = False
+
+    def put(self, message):
+        screen = message.get("device_screen")
+        if "image" in message:
+            key = "camera"
+        elif isinstance(screen, dict) and "image" in screen:
+            key = "device_screen"
+        else:
+            key = object()
+
+        with self.ready:
+            if self.closed:
+                return
+            self.pending.pop(key, None)
+            if len(self.pending) == MAX_PENDING_MESSAGES:
+                # Ending the stream lets the browser rebuild its session on reconnect.
+                self.closed = True
+                self.pending.clear()
+            else:
+                self.pending[key] = message
+            self.ready.notify()
+
+    def get(self, timeout):
+        with self.ready:
+            if not self.ready.wait_for(lambda: self.pending or self.closed, timeout):
+                raise Empty
+            return None if self.closed else self.pending.popitem(last=False)[1]
+
+
 class PreviewSession:
     def __init__(self, plugin, config):
-        self.messages = Queue()
+        self.messages = PreviewMessages()
         self.lock = threading.Lock()
         self.page = plugin.U1Page()
         self.page.get_config = lambda: config
@@ -143,6 +179,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
             while True:
                 try:
                     message = session.messages.get(timeout=2)
+                    if message is None:
+                        break
                     line = "data: " + json.dumps(message) + "\n\n"
                 except Empty:
                     line = ": keepalive\n\n"

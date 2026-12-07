@@ -5,10 +5,12 @@ import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
 import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
 import type {
+  DeviceScreenFrame,
   DeviceScreenUpdate,
   HostMessage,
   OrcaBridge,
   PrintStats,
+  ScreenFrameSettlement,
   ScreenTouchPhase,
 } from './types';
 
@@ -42,7 +44,8 @@ export class Camera {
   notice = $state<CameraIssue | null>(null);
   lightError = $state('');
   statusError = $state('');
-  deviceScreen = $state<DeviceScreenUpdate | null>(null);
+  deviceScreen = $state.raw<DeviceScreenUpdate | null>(null);
+  deviceScreenGeneration = $state<number | null>(null);
   private noticeAt: number | null = null;
   streamStatus = $derived.by<{ state: StreamState; text: string; code?: string }>(() => {
     if (this.issueAt === null) {
@@ -93,6 +96,10 @@ export class Camera {
   });
   private pendingNotice: CameraIssue | null = null;
   private generation = -1;
+  private deviceScreenVisible = false;
+  private deviceScreenView = 0;
+  private lastScreenFrame = 0;
+  private settledScreenFrame?: ScreenFrameSettlement;
   private readonly strategies = {
     [StreamMode.Snapshots]: new SnapshotPlayback(),
     [StreamMode.WebRTC]: new WebRTCPlayback(),
@@ -251,22 +258,71 @@ export class Camera {
   };
 
   setDeviceScreenVisible = (visible: boolean) => {
-    if (this.active && !document.hidden && this.deviceScreen && this.generation >= 0) {
-      this.bridge.postMessage({ type: 'device_screen_view', generation: this.generation, visible });
+    if (this.active && (!visible || !document.hidden) && this.deviceScreenGeneration !== null) {
+      if (visible !== this.deviceScreenVisible) {
+        this.deviceScreenVisible = visible;
+        this.deviceScreenView++;
+        this.settledScreenFrame = undefined;
+      }
+      if (!visible && this.deviceScreen && 'image' in this.deviceScreen) {
+        this.deviceScreen = { available: true };
+      }
+      this.bridge.postMessage({
+        type: 'device_screen_view',
+        screen_generation: this.deviceScreenGeneration,
+        screen_view: this.deviceScreenView,
+        visible,
+      });
+    }
+  };
+
+  settleDeviceScreenFrame = (frame: DeviceScreenFrame, loaded: boolean) => {
+    if (
+      this.active &&
+      !document.hidden &&
+      this.deviceScreenVisible &&
+      this.deviceScreenGeneration !== null &&
+      frame === this.deviceScreen
+    ) {
+      this.settledScreenFrame = { frame_id: frame.frame_id, loaded };
+      this.bridge.postMessage({
+        type: 'device_screen_frame',
+        screen_generation: this.deviceScreenGeneration,
+        screen_view: this.deviceScreenView,
+        ...this.settledScreenFrame,
+      });
     }
   };
 
   touchDeviceScreen = (phase: ScreenTouchPhase, x: number, y: number) => {
-    if (this.active && !document.hidden && this.deviceScreen && 'image' in this.deviceScreen) {
+    if (
+      this.active &&
+      !document.hidden &&
+      this.deviceScreenVisible &&
+      this.deviceScreenGeneration !== null &&
+      this.deviceScreen &&
+      'image' in this.deviceScreen
+    ) {
       this.bridge.postMessage({
         type: 'device_screen_touch',
-        generation: this.generation,
+        screen_generation: this.deviceScreenGeneration,
+        screen_view: this.deviceScreenView,
         phase,
         x,
         y,
       });
     }
   };
+
+  private selectDeviceScreen(generation: number | null) {
+    if (generation !== this.deviceScreenGeneration) {
+      this.deviceScreenGeneration = generation;
+      this.deviceScreenVisible = false;
+      this.deviceScreenView = this.lastScreenFrame = 0;
+      this.settledScreenFrame = undefined;
+      this.deviceScreen = null;
+    }
+  }
 
   private interrupt(message: string, code?: string) {
     this.issueAt ??= Date.now();
@@ -306,13 +362,24 @@ export class Camera {
         ? { mode: this.selectedMode }
         : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
+      ...(this.deviceScreenGeneration !== null
+        ? {
+            screen_generation: this.deviceScreenGeneration,
+            screen_view: this.deviceScreenView,
+            screen_visible: this.deviceScreenVisible,
+            ...(this.settledScreenFrame ? { screen_frame: this.settledScreenFrame } : {}),
+          }
+        : {}),
     });
   };
 
   private hide = () => {
     this.stop();
     this.resetStatus();
-    this.deviceScreen = null;
+    if (this.deviceScreenVisible) {
+      this.setDeviceScreenVisible(false);
+    }
+    this.selectDeviceScreen(null);
     this.active = false;
     this.lightDisabled = true;
     this.bridge.postMessage({
@@ -330,7 +397,7 @@ export class Camera {
     if (data.type === 'selection_changed') {
       this.generation = -1;
       this.resetStatus();
-      this.deviceScreen = null;
+      this.selectDeviceScreen(null);
       this.stop();
       this.supported = false;
       this.lightDisabled = true;
@@ -342,9 +409,6 @@ export class Camera {
         return;
       }
       const changed = this.generation !== data.generation || this.target !== data.target;
-      if (this.target !== data.target) {
-        this.deviceScreen = null;
-      }
       if (changed && !data.stream_switch) {
         this.resetStatus();
         this.videoAvailable = false;
@@ -365,23 +429,42 @@ export class Camera {
       }
       this.generation = data.generation;
       this.target = data.target;
-      if ('device_screen' in data) {
-        this.deviceScreen = data.device_screen ?? null;
+      this.selectDeviceScreen(data.screen_generation ?? null);
+      return;
+    }
+    if (data.type === 'device_screen') {
+      const update = data.device_screen;
+      if (
+        this.deviceScreenGeneration !== null &&
+        data.screen_generation === this.deviceScreenGeneration &&
+        update !== undefined &&
+        (update === null || data.screen_view === this.deviceScreenView)
+      ) {
+        if (update && 'image' in update) {
+          if (
+            !this.deviceScreenVisible ||
+            !Number.isSafeInteger(update.frame_id) ||
+            update.frame_id <= this.lastScreenFrame
+          ) {
+            return;
+          }
+          this.lastScreenFrame = update.frame_id;
+          this.settledScreenFrame = undefined;
+        } else if (update === null && this.deviceScreenVisible) {
+          this.setDeviceScreenVisible(false);
+        }
+        this.deviceScreen = update;
       }
       return;
     }
     if (data.generation !== undefined && data.generation !== this.generation) {
       return;
     }
-    if (data.type === 'device_screen' && data.generation === this.generation) {
-      this.deviceScreen = data.device_screen ?? null;
-      return;
-    }
     if (data.error) {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
         this.resetStatus();
-        this.deviceScreen = null;
+        this.selectDeviceScreen(null);
         this.targetUnavailable = true;
         this.generation = -1;
         this.stop();

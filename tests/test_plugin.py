@@ -189,12 +189,23 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
         page = plugin.U1Page()
         config = page.get_default_config()
         page.get_config = lambda: json.dumps(config)
-        page.post_message = messages.put
+        dropped_frame = None
+
+        def post_message(message):
+            nonlocal dropped_frame
+            screen = message.get("device_screen") or {}
+            if dropped_frame is None and "image" in screen:
+                dropped_frame = screen
+            else:
+                messages.put(message)
+
+        page.post_message = post_message
         try:
             assert config["device_screen"] is False
             config.update(host=f"http://127.0.0.1:{server.server_port}", device_screen=enabled)
             page.on_message({"type": "activity", "active": True, "playing": False})
-            generation = messages.get(timeout=2)["generation"]
+            selection = messages.get(timeout=2)
+            generation = selection["generation"]
             deadline = time.monotonic() + 2
             received = {}
             while time.monotonic() < deadline:
@@ -209,53 +220,200 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
                 assert server.requests.empty()
                 return
             assert received["device_screen"] == {"available": True}
+            screen_generation = selection["screen_generation"]
+            screen_view = 0
             with pytest.raises(Empty):
                 server.requests.get(timeout=.25)
 
             def view(visible):
-                page.on_message({"type": "device_screen_view", "generation": generation, "visible": visible})
+                nonlocal screen_view
+                screen_view += 1
+                page.on_message({"type": "device_screen_view", "screen_generation": screen_generation,
+                                 "screen_view": screen_view, "visible": visible})
 
-            def screen_update():
-                deadline = time.monotonic() + 2
+            def settle(frame_id, *, loaded=True, view=None):
+                page.on_message({"type": "device_screen_frame", "screen_generation": screen_generation,
+                                 "screen_view": screen_view if view is None else view,
+                                 "frame_id": frame_id, "loaded": loaded})
+
+            def screen_update(timeout=2):
+                deadline = time.monotonic() + timeout
                 while True:
                     update = messages.get(timeout=max(.01, deadline - time.monotonic()))
                     if "device_screen" in update:
                         return update["device_screen"]
 
+            def next_snapshot_request(timeout):
+                deadline = time.monotonic() + timeout
+                while True:
+                    request = server.requests.get(timeout=max(.01, deadline - time.monotonic()))
+                    if isinstance(request, tuple) and request[0] == "/screen/snapshot":
+                        return request
+
             view(True)
-            screen = screen_update()
             if not available:
-                assert "unavailable" in screen["error"]
+                assert "unavailable" in screen_update()["error"]
                 return
-            assert server.requests.get(timeout=2) == ("/screen/snapshot", None)
-            assert server.requests.get(timeout=2) == ("/screen/snapshot", '"screen"')
-            assert screen == {
-                "image": "data:image/png;base64," + base64.b64encode(snapshot).decode(),
-            }
+            assert next_snapshot_request(2) == ("/screen/snapshot", None)
+            with pytest.raises(Empty):
+                next_snapshot_request(.25)
+            page.on_message({"type": "activity", "active": True, "playing": False,
+                             "generation": generation, "screen_generation": screen_generation,
+                             "screen_view": screen_view, "screen_visible": True})
+            screen = screen_update(3.5)
+            assert screen == dropped_frame
+            assert server.requests.empty()
+            assert screen["image"] == "data:image/png;base64," + base64.b64encode(snapshot).decode()
+
             def touch(phase, x, y):
-                page.on_message({"type": "device_screen_touch", "generation": generation,
-                                 "phase": phase, "x": x, "y": y})
+                page.on_message({"type": "device_screen_touch", "screen_generation": screen_generation,
+                                 "screen_view": screen_view, "phase": phase, "x": x, "y": y})
 
             touch("down", .25, .5)
             assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
+            page.on_message({"type": "activity", "active": True, "playing": False,
+                             "generation": generation, "screen_generation": screen_generation,
+                             "screen_view": screen_view, "screen_visible": True,
+                             "screen_frame": {"frame_id": screen["frame_id"], "loaded": True}})
+            assert next_snapshot_request(2) == ("/screen/snapshot", '"screen"')
+
+            def next_target():
+                deadline = time.monotonic() + 2
+                while True:
+                    message = messages.get(timeout=max(.01, deadline - time.monotonic()))
+                    if message.get("type") == "target":
+                        return message
+
+            page.on_message({"type": "activity", "active": True, "playing": True, "generation": generation})
+            playing = next_target()
+            assert playing["generation"] != generation
+            assert playing["screen_generation"] == screen_generation
             touch("move", .5, .25)
             touch("up", .75, .25)
             assert server.touches.get(timeout=2) == "/screen/touch?a=move&x=3&y=1"
             assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=5&y=1"
             touch("down", .25, .5)
             assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
-            view(False)
+            page.on_message({"type": "stream_mode", "mode": "webrtc", "generation": playing["generation"]})
+            switched = next_target()
+            assert switched["generation"] != playing["generation"]
+            assert switched["screen_generation"] == screen_generation
+            screen_view += 1
+            page.on_message({"type": "activity", "active": True, "playing": True,
+                             "generation": switched["generation"], "screen_generation": screen_generation,
+                             "screen_view": screen_view, "screen_visible": False})
             assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=2&y=2"
             while not server.requests.empty():
                 server.requests.get_nowait()
             with pytest.raises(Empty):
-                server.requests.get(timeout=.25)
+                next_snapshot_request(.25)
             view(True)
-            assert screen_update() == screen
+            reopened = screen_update()
+            assert reopened["image"] == screen["image"]
+            assert reopened["frame_id"] > screen["frame_id"]
+            assert next_snapshot_request(2) == ("/screen/snapshot", None)
+            settle(reopened["frame_id"], view=screen_view - 2)
+            settle(screen["frame_id"])
+            page.on_message({"type": "activity", "active": True, "playing": True,
+                             "generation": switched["generation"], "screen_generation": screen_generation,
+                             "screen_view": screen_view - 1, "screen_visible": False})
+            with pytest.raises(Empty):
+                next_snapshot_request(.25)
+            settle(reopened["frame_id"], loaded=False)
+            page.on_message({"type": "activity", "active": True, "playing": True,
+                             "generation": switched["generation"], "screen_generation": screen_generation,
+                             "screen_view": screen_view, "screen_visible": True})
+            assert next_snapshot_request(3.5) == ("/screen/snapshot", None)
+            retried = screen_update()
+            assert retried["image"] == reopened["image"]
+            assert retried["frame_id"] > reopened["frame_id"]
+            touch("down", .25, .5)
+            assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
+            config["device_screen"] = False
+            page.on_message({"type": "activity", "active": True, "playing": True,
+                             "generation": switched["generation"]})
+            assert next_target()["screen_generation"] is None
+            assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=2&y=2"
         finally:
             page.on_unload()
             server.shutdown()
             worker.join(2)
+
+
+@pytest.mark.parametrize("kind", ["device_screen_touch", "stream_mode"])
+def test_page_command_recovers_when_config_changes_before_activity(http_endpoint, kind):
+    page = plugin.U1Page()
+    config = dict(page.get_default_config(), host=http_endpoint, device_screen=True)
+    page.get_config = lambda: json.dumps(config)
+    activity = {"type": "activity", "active": True, "playing": True}
+    messages = []
+
+    def post_message(message):
+        if message.get("type") in ("selection_changed", "target"):
+            messages.append(message)
+        if message.get("type") == "selection_changed":
+            page.on_message(activity)
+
+    page.post_message = post_message
+    try:
+        page.on_message(activity)
+        selection, = messages
+        if kind == "device_screen_touch":
+            command = {"screen_generation": selection["screen_generation"], "phase": "down", "x": .5, "y": .5}
+        else:
+            command = {"generation": selection["generation"], "mode": "webrtc"}
+
+        config["device_screen"] = False
+        page.on_message(dict(command, type=kind))
+        page.on_message(dict(command, type=kind))
+
+        assert [message["type"] for message in messages] == ["target", "selection_changed", "target"]
+        recovered = messages[-1]
+        assert recovered["target"] == selection["target"]
+        assert recovered["generation"] > selection["generation"]
+        assert recovered["screen_generation"] is None
+        assert recovered["mode"] == selection["mode"]
+    finally:
+        page.on_unload()
+
+
+def test_stale_activity_during_config_change_does_not_skip_screen_opt_out(http_endpoint):
+    page = plugin.U1Page()
+    config = dict(page.get_default_config(), host=http_endpoint, device_screen=True)
+    activity = {"type": "activity", "active": True, "playing": False}
+    targets = []
+    change_settings = False
+
+    def read_config():
+        nonlocal change_settings
+        if change_settings:
+            change_settings = False
+            page.on_message(dict(activity, generation=targets[-1]["generation"], playing=True))
+            config["device_screen"] = False
+        return json.dumps(config)
+
+    def post_message(message):
+        if message.get("type") == "target":
+            targets.append(message)
+
+    page.get_config = read_config
+    page.post_message = post_message
+    try:
+        page.on_message(activity)
+        initial, = targets
+        assert initial["screen_generation"] is not None
+        change_settings = True
+        page.on_message(dict(activity, generation=initial["generation"]))
+        _, playing = targets
+        assert playing["generation"] > initial["generation"]
+        assert playing["screen_generation"] == initial["screen_generation"]
+
+        page.on_message(dict(activity, generation=playing["generation"], playing=True))
+        assert len(targets) == 3
+        assert targets[-1]["generation"] > playing["generation"]
+        assert targets[-1]["screen_generation"] is None
+    finally:
+        page.on_unload()
 
 
 class WebSocketServer(ThreadingHTTPServer):

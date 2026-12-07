@@ -20,6 +20,7 @@ from http_client import (
     AccessDenied, CameraOperation, ConnectionSettingsError, HttpClient, InvalidResponse,
     LightCommand, ObjectQuery, VideoClientLimit, camera_failure, printer_url,
 )
+from device_screen import DeviceScreenMonitor
 
 
 class UnsupportedPrinter(ConnectionSettingsError):
@@ -369,163 +370,7 @@ class PendingVideo:
 
 
 STREAM_COMMANDS = ("stream_mode", "video_answer", "video_failed")
-DEVICE_SCREEN_COMMANDS = ("device_screen_view", "device_screen_touch")
-
-
-class DeviceScreenMonitor:
-    """Poll the touchscreen independently of printer status and camera playback."""
-
-    def __init__(self, monitor):
-        self.monitor = monitor
-        self.condition = monitor.condition
-        self.target = None
-        self.client = None
-        self.view_revision = 0
-        self.select(None)
-        self.thread = threading.Thread(target=self.run, name="U1 printer screen", daemon=True)
-        self.thread.start()
-
-    def select(self, target):
-        if self.client is not None:
-            self.client.close()
-        self.target = target
-        self.client = HttpClient(*target) if target else None
-        self.visible = False
-        self.supported = None
-        self.snapshot = None
-        self.announced = False
-        self.failed = False
-        self.touches = deque()
-        self.touch_size = None
-        self.next_at = 0
-
-    def set_visible(self, visible):
-        if type(visible) is bool and visible != self.visible:
-            if not visible and self.client is not None:
-                self.client.close()
-                self.client = HttpClient(*self.target)
-            self.visible = visible
-            self.view_revision += 1
-            self.snapshot = None
-            self.touches.clear()
-            self.touch_size = None
-            self.next_at = 0
-            self.condition.notify_all()
-
-    def queue_touch(self, phase, x, y):
-        if (not self.visible or phase not in ("down", "move", "up")
-                or not all(type(value) in (int, float) and 0 <= value < 1 for value in (x, y))):
-            return
-        if phase == "down":
-            if self.touch_size is not None or not self.snapshot or len(self.touches) >= 24:
-                return
-            self.touch_size = self.snapshot.width, self.snapshot.height
-        elif self.touch_size is None:
-            return
-        width, height = self.touch_size
-        touch = phase, min(width - 1, int(x * width + .5)), min(height - 1, int(y * height + .5))
-        if phase == "move" and self.touches and self.touches[-1][0] == "move":
-            self.touches[-1] = touch
-        else:
-            self.touches.append(touch)
-        if phase == "up":
-            self.touch_size = None
-        self.condition.notify_all()
-
-    @staticmethod
-    def release_touch(client, point):
-        try:
-            client.touch_device_screen("up", *point)
-        except (OSError, RuntimeError):
-            pass
-        finally:
-            client.close()
-
-    def run(self):
-        monitor = self.monitor
-        touch_client = contact_source = contact_point = None
-        while True:
-            with self.condition:
-                generation = monitor.generation
-                client = self.client
-                view_revision = self.view_revision
-                source = client, view_revision
-                active = client is not None and monitor.current(generation)
-                visible = self.visible
-                release = touch_client is not None and (not active or not visible or contact_source != source)
-                if not release and monitor.closed:
-                    return
-                if not release and (not active or (not visible and self.supported is True)):
-                    self.condition.wait()
-                    continue
-                touch = self.touches.popleft() if self.touches and not release else None
-                remaining = self.next_at - time.monotonic()
-                if not release and touch is None and remaining > 0:
-                    self.condition.wait(timeout=min(remaining, max(0, monitor.expires - time.monotonic())))
-                    continue
-                target = self.target
-                supported = self.supported is True
-                snapshot = self.snapshot
-            if release:
-                self.release_touch(touch_client, contact_point)
-                touch_client = None
-                continue
-            failure = None
-            updated = None
-            try:
-                if touch is not None:
-                    phase, x, y = touch
-                    if phase == "down":
-                        touch_client = HttpClient(*target)
-                        contact_source = source
-                    if touch_client is not None:
-                        contact_point = x, y
-                        touch_client.touch_device_screen(*touch)
-                        if phase == "up":
-                            touch_client.close()
-                            touch_client = None
-                else:
-                    supported = supported or client.supports_device_screen()
-                    if supported and visible:
-                        updated = client.device_screen_snapshot(snapshot.etag if snapshot else None)
-            except Exception:
-                failure = ("Printer screen touch failed. Check the printer connection."
-                           if touch is not None else
-                           "Printer screen unavailable. Check that Remote Screen is enabled on the printer.")
-                if touch_client is not None:
-                    self.release_touch(touch_client, contact_point)
-                    touch_client = None
-            with self.condition:
-                if (client is not self.client or view_revision != self.view_revision
-                        or not monitor.current(generation)):
-                    continue
-                now = time.monotonic()
-                if failure:
-                    self.touches.clear()
-                    self.touch_size = None
-                    if not self.failed:
-                        monitor.emit(generation, {"type": "device_screen", "device_screen": {"error": failure}})
-                    self.snapshot = None
-                    self.supported = None
-                    self.failed = self.announced = True
-                    self.next_at = now + 3
-                elif not supported:
-                    if self.announced:
-                        monitor.emit(generation, {"type": "device_screen", "device_screen": None})
-                    self.announced = self.failed = False
-                    self.next_at = now + 30
-                elif touch is None:
-                    if not visible:
-                        monitor.emit(generation, {"type": "device_screen", "device_screen": {"available": True}})
-                        self.announced = True
-                    elif updated is not None and (snapshot is None or updated.data != snapshot.data):
-                        image = "data:image/png;base64," + base64.b64encode(updated.data).decode()
-                        monitor.emit(generation, {"type": "device_screen", "device_screen": {"image": image}})
-                        self.announced = True
-                    self.snapshot = updated or snapshot
-                    self.supported = True
-                    self.failed = False
-                    self.next_at = now + .1
+DEVICE_SCREEN_COMMANDS = ("device_screen_view", "device_screen_frame", "device_screen_touch")
 
 
 class Monitor:
@@ -545,11 +390,11 @@ class Monitor:
         self.closed = False
         self.client = None
         self.device_screen = None
-        self.reset_device_screen = False
         self.thread = threading.Thread(target=self.run, name="U1 camera", daemon=True)
         self.thread.start()
 
-    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False):
+    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False,
+                *, screen_enabled=False):
         if self.closed:
             return self.generation
         target_changed = (invalidate or target != self.target
@@ -563,8 +408,7 @@ class Monitor:
             self.stream = StreamPhase.DISCOVER_VIDEO if mode == "webrtc" else StreamPhase.SNAPSHOTS
         if target_changed:
             self.light = None
-            if self.device_screen and self.device_screen.target:
-                self.reset_device_screen |= self.device_screen.announced
+            if self.device_screen:
                 self.device_screen.select(None)
         self.target = target
         if type(playing) is bool:
@@ -574,16 +418,21 @@ class Monitor:
         self.expires = time.monotonic() + 3.5 if target else 0
         if type(enabled) is bool and target:
             self.light = enabled
+        screen_changed = False
+        if screen_enabled:
+            if self.device_screen is None:
+                self.device_screen = DeviceScreenMonitor(self.condition, self.publish)
+            screen_changed = self.device_screen.select(target, self.expires)
         # Announce the generation before the worker can publish a frame for it.
-        if target and (target_changed or playback_changed or switch):
+        if target and (target_changed or playback_changed or switch or screen_changed):
             message = {"type": "target", "target": target[0], "generation": self.generation}
             if self.playing:
                 message["mode"] = "webrtc" if self.stream is StreamPhase.DISCOVER_VIDEO else "snapshots"
             if switch:
                 message["stream_switch"] = True
-            if self.reset_device_screen:
-                message["device_screen"] = None
-                self.reset_device_screen = False
+            if self.device_screen:
+                screen = self.device_screen
+                message["screen_generation"] = screen.generation if screen.target else None
             self.publish(message)
         self.condition.notify_all()
         return self.generation
@@ -594,22 +443,25 @@ class Monitor:
 
     def session(self, kind, generation):
         with self.condition:
-            if self.closed or (generation is not None and
-                               (type(generation) is not int or generation != self.generation)):
+            lease = self.device_screen if kind in DEVICE_SCREEN_COMMANDS else self
+            if self.closed or lease is None or (generation is not None and
+                                                (type(generation) is not int or generation != lease.generation)):
                 return None
-            active = self.current(self.generation)
-            if (kind == "frame" or kind in STREAM_COMMANDS) and (
-                    generation is None or not active or not self.playing):
+            active = lease.current(lease.generation)
+            if (kind == "frame" or kind in (*STREAM_COMMANDS, *DEVICE_SCREEN_COMMANDS)) and (
+                    generation is None or not active):
                 return None
-            if kind in DEVICE_SCREEN_COMMANDS and (generation is None or not active):
+            if (kind == "frame" or kind in STREAM_COMMANDS) and not self.playing:
                 return None
             if kind == "light" and generation is not None and not active:
                 return None
-            return SessionToken(self, self.generation, generation, kind, active, self.expires)
+            return SessionToken(self, lease.generation, generation, kind, active, lease.expires)
 
     def _matches(self, token):
-        return (token.monitor is self and not self.closed and token.generation == self.generation
-                and token.active == self.current(self.generation)
+        lease = self.device_screen if token.kind in DEVICE_SCREEN_COMMANDS else self
+        return (token.monitor is self and not self.closed and lease is not None
+                and token.generation == lease.generation
+                and token.active == lease.current(lease.generation)
                 and (not token.active or time.monotonic() < token.expires))
 
     def invalidate(self, token=None):
@@ -620,7 +472,9 @@ class Monitor:
             return SessionToken(self, self.generation, None,
                                 token.kind if token else "activity", False, 0)
 
-    def apply(self, token, target, enabled=None, playing=None, mode=None, *, device_screen=False):
+    def apply(self, token, target, enabled=None, playing=None, mode=None, *,
+              screen_enabled=False, screen_generation=None, screen_view=None, screen_visible=None,
+              screen_frame=None):
         with self.condition:
             if not self._matches(token):
                 return False
@@ -628,29 +482,29 @@ class Monitor:
                 if target != self.target:
                     self._update(target)
                 self.frame_loaded(token.incoming)
-            elif not (token.incoming is not None
-                      and self.renew(target, token.incoming, enabled, playing)):
+            else:
                 if token.incoming is None and self.target is not None:
                     self._update(None)  # A fresh page needs its own target handshake.
-                self._update(target, enabled, playing, mode=mode)
-            if device_screen:
-                if self.device_screen is None:
-                    self.device_screen = DeviceScreenMonitor(self)
-                if target != self.device_screen.target:
-                    self.device_screen.select(target)
-                    self.condition.notify_all()
+                self._update(target, enabled, playing, mode=mode, screen_enabled=screen_enabled)
+                screen = self.device_screen
+                if screen_enabled and type(screen_generation) is int and screen.current(screen_generation):
+                    screen.set_visible(screen_visible, screen_view)
+                    if isinstance(screen_frame, dict):
+                        screen.settle_frame(screen_view, screen_frame.get("frame_id"), screen_frame.get("loaded"))
             return True
 
     def apply_device_screen_command(self, token, target, data):
         with self.condition:
             screen = self.device_screen
-            if (not self._matches(token) or not token.active or token.incoming != self.generation
-                    or screen is None or screen.target != target):
+            if not self._matches(token) or not token.active or screen.target != target:
                 return
+            screen_view = data.get("screen_view")
             if token.kind == "device_screen_view":
-                screen.set_visible(data.get("visible"))
+                screen.set_visible(data.get("visible"), screen_view)
+            elif token.kind == "device_screen_frame":
+                screen.settle_frame(screen_view, data.get("frame_id"), data.get("loaded"))
             else:
-                screen.queue_touch(data.get("phase"), data.get("x"), data.get("y"))
+                screen.queue_touch(data.get("phase"), data.get("x"), data.get("y"), screen_view)
 
     def apply_stream_command(self, token, target, value):
         with self.condition:
@@ -868,7 +722,7 @@ class Monitor:
             if self.client is not None:
                 self.close_client(self.client)
             if self.device_screen:
-                self.device_screen.select(None)
+                self.device_screen.close()
             self.condition.notify_all()
         self.thread.join(timeout=3)
         if self.device_screen:
@@ -929,16 +783,17 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         revision = self.connection_revision
         if check_config or cached is None or now >= cached.deadline:
             config = json.loads(self.get_config())
-            if revision != self.connection_revision or self.monitor is not monitor:
+            if (revision != self.connection_revision or self.monitor is not monitor
+                    or self.connection is not cached):
                 return None
             if cached is not None and config != cached.config:
-                self.connection = None
-                self.connection_revision += 1
                 if monitor:
                     token = monitor.invalidate(token)
-                    if token is None:
+                    if (token is None or revision != self.connection_revision or self.monitor is not monitor
+                            or self.connection is not cached):
                         return None
-                cached = None
+                self.connection = cached = None
+                self.connection_revision += 1
             if cached is None or now >= cached.deadline:
                 revision = self.connection_revision
                 try:
@@ -978,13 +833,15 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         connection = self.connection
         if connection is None or connection.error:
             return
-        config = json.loads(self.get_config())
+        config = connection.config if token.kind == "device_screen_frame" else json.loads(self.get_config())
         if self.monitor is not monitor or self.connection is not connection:
             return
         if config != connection.config:
-            if monitor.invalidate(token) is not None and self.connection is connection:
+            if (monitor.invalidate(token) is not None and self.monitor is monitor
+                    and self.connection is connection):
                 self.connection = None
                 self.connection_revision += 1
+                self.post_message({"type": "selection_changed"})
             return
         if token.kind in DEVICE_SCREEN_COMMANDS:
             if config.get("device_screen") is True:
@@ -1073,7 +930,7 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         kind = data.get("type")
         if kind not in ("activity", "light", "frame", *STREAM_COMMANDS, *DEVICE_SCREEN_COMMANDS):
             return
-        generation = data.get("generation")
+        generation = data.get("screen_generation" if kind in DEVICE_SCREEN_COMMANDS else "generation")
         monitor = self.monitor
         if monitor is None:
             if generation is not None or kind == "frame" or kind in (*STREAM_COMMANDS, *DEVICE_SCREEN_COMMANDS):
@@ -1118,7 +975,9 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             playing = data.get("playing") if kind == "activity" else None
             mode = data.get("mode") if playing is True else None
             if kind == "activity" and connection.config.get("device_screen") is True:
-                monitor.apply(token, connection.target, enabled, playing, mode, device_screen=True)
+                monitor.apply(token, connection.target, enabled, playing, mode, screen_enabled=True,
+                              screen_generation=data.get("screen_generation"), screen_view=data.get("screen_view"),
+                              screen_visible=data.get("screen_visible"), screen_frame=data.get("screen_frame"))
             else:
                 monitor.apply(token, connection.target, enabled, playing, mode)
         except Exception as error:

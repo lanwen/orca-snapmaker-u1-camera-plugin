@@ -16,6 +16,9 @@
   } satisfies Record<StatusDelivery, string>;
 
   let viewport: HTMLDivElement;
+  let screenDock = $state<HTMLDivElement>();
+  let screenDockBelow = $state(false);
+  let screenPillHeight = $state(0);
   let windowWidth = $state(0);
   let windowHeight = $state(0);
   const compact = $derived(windowWidth <= 1080 || windowHeight <= 550);
@@ -56,6 +59,24 @@
     };
   });
 
+  function attachScreenDock(pill: HTMLElement) {
+    const slot = screenDock;
+    if (!slot) {
+      return;
+    }
+    const placePill = () => {
+      const { width, height } = pill.getBoundingClientRect();
+      screenDockBelow = width > slot.clientWidth;
+      screenPillHeight = height;
+    };
+
+    const observer = new ResizeObserver(placePill);
+    observer.observe(slot);
+    observer.observe(pill);
+    placePill();
+    return () => observer.disconnect();
+  }
+
   onMount(() => {
     camera = new Camera(window.orca, viewport);
     return camera.start();
@@ -67,7 +88,7 @@
 <main class="viewer" aria-label="Snapmaker U1 camera">
   <div class="stream-view" bind:this={viewport}></div>
   <header>
-    <div>
+    <div class="printer-summary">
       <div class="printer-title">
         <h1>Snapmaker U1</h1>
         <span
@@ -103,13 +124,33 @@
       </div>
     </div>
     {#if compact}<FanIslands stats={camera?.stats ?? null} inHeader />{/if}
-    <div class="light-area" data-error={Boolean(camera?.lightError) || undefined}>
-      <LightControl
-        value={camera?.light ?? null}
-        disabled={camera?.lightDisabled ?? true}
-        onchange={(enabled) => camera?.setLight(enabled)}
-      />
-      <div id="light-error" role="status" hidden={!camera?.lightError}>{camera?.lightError}</div>
+    <div class="header-controls">
+      {#if camera?.deviceScreen}
+        <div
+          class="screen-dock"
+          class:below={screenDockBelow}
+          style:--screen-pill-height={`${screenPillHeight}px`}
+          bind:this={screenDock}
+        >
+          {#key camera.deviceScreenGeneration}
+            <DeviceScreen
+              screen={camera.deviceScreen}
+              onframe={camera.settleDeviceScreenFrame}
+              onview={camera.setDeviceScreenVisible}
+              ontouch={camera.touchDeviceScreen}
+              attachDock={attachScreenDock}
+            />
+          {/key}
+        </div>
+      {/if}
+      <div class="light-area" data-error={Boolean(camera?.lightError) || undefined}>
+        <LightControl
+          value={camera?.light ?? null}
+          disabled={camera?.lightDisabled ?? true}
+          onchange={(enabled) => camera?.setLight(enabled)}
+        />
+        <div id="light-error" role="status" hidden={!camera?.lightError}>{camera?.lightError}</div>
+      </div>
     </div>
   </header>
   <button
@@ -172,13 +213,6 @@
     </div>
     <StreamControls {camera} />
   </footer>
-  {#if camera?.deviceScreen}
-    <DeviceScreen
-      screen={camera.deviceScreen}
-      onview={camera.setDeviceScreenVisible}
-      ontouch={camera.touchDeviceScreen}
-    />
-  {/if}
 </main>
 
 <style>
@@ -200,16 +234,30 @@
     display: block;
   }
   header {
+    --header-inline-padding: 30px;
+    --header-bottom-padding: 50px;
+    --screen-gap: 8px;
     position: absolute;
     inset: 0 0 auto;
-    padding: 26px 30px 50px;
+    padding: 26px var(--header-inline-padding) var(--header-bottom-padding);
     display: flex;
     align-items: start;
     justify-content: space-between;
     gap: 24px;
+    pointer-events: none;
+  }
+  header::before {
+    content: '';
+    position: absolute;
+    inset: 0;
     background: linear-gradient(#0009, transparent);
     z-index: 3;
-    pointer-events: none;
+  }
+  .printer-summary,
+  .light-area,
+  header > :global(.fan-islands) {
+    position: relative;
+    z-index: 3;
   }
   h1 {
     font-size: 19px;
@@ -230,7 +278,7 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  header > div:first-child {
+  .printer-summary {
     min-width: 0;
   }
   #target {
@@ -400,15 +448,45 @@
     z-index: 3;
     pointer-events: none;
   }
+  .header-controls {
+    --light-inset: calc(var(--light-padding, 0px) + var(--light-border-width, 0px));
+    display: flex;
+    flex: 1 0 max-content;
+    justify-content: flex-end;
+    gap: var(--screen-gap);
+  }
+  .header-controls:has(> .light-area[data-error]) {
+    --light-padding: 10px;
+    --light-border-width: 1px;
+  }
+  .screen-dock {
+    flex: 1 1 0;
+  }
+  .screen-dock:not(.below) {
+    position: relative;
+  }
+  .screen-dock > :global(#device-screen.docked) {
+    position: absolute;
+    inset: var(--light-inset) 0 auto auto;
+  }
+  .screen-dock.below > :global(#device-screen.docked) {
+    inset: clamp(
+        calc(100% - var(--header-bottom-padding)),
+        calc(100vh - var(--viewer-top, 0px) - var(--screen-pill-height)),
+        calc(100% + var(--screen-gap))
+      )
+      calc(var(--header-inline-padding) + var(--light-inset)) auto auto;
+  }
   .light-area {
     display: grid;
+    flex: none;
     justify-items: end;
     gap: 8px;
     max-width: 240px;
   }
   .light-area[data-error] {
-    padding: 10px;
-    border: 1px solid #ff9999;
+    padding: var(--light-padding);
+    border: var(--light-border-width) solid #ff9999;
     border-radius: 20px;
     pointer-events: auto;
   }
@@ -441,18 +519,19 @@
   }
   @media (max-width: 1080px), (max-height: 550px) {
     header {
+      --header-inline-padding: 18px;
+      --header-bottom-padding: 12px;
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 4px 12px;
-      padding: 12px 18px;
+      padding: var(--header-bottom-padding) var(--header-inline-padding);
     }
     header:has(> :global(.fan-islands)) {
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     }
-    .light-area {
+    .header-controls {
       grid-column: -2;
       grid-row: 1;
-      justify-self: end;
     }
     header > :global(.fan-islands) {
       grid-column: 2;
@@ -468,7 +547,7 @@
   }
   @media (max-width: 850px) {
     header {
-      padding-block: 8px;
+      --header-bottom-padding: 8px;
     }
     header:has(> :global(.fan-islands)) {
       grid-template-columns: minmax(0, 1fr) auto;
