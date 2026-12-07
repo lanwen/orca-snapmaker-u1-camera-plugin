@@ -1,6 +1,7 @@
 """Build a self-contained Orca plugin and its release checksum."""
 
 import argparse
+import ast
 import hashlib
 import json
 import subprocess
@@ -11,18 +12,25 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_MARKER = 'PAGE = "__CAMERA_HTML__"'
 ICON_MARKER = 'ICON = "__CAMERA_SVG__"'
-HTTP_IMPORT = """from http_client import (
-    AccessDenied, CameraOperation, ConnectionSettingsError, HttpClient, InvalidResponse,
-    LightCommand, ObjectQuery, VideoClientLimit, camera_failure, printer_url,
-)"""
-SCREEN_IMPORT = "from device_screen import DeviceScreenMonitor"
-SCREEN_HTTP_IMPORT = "from http_client import HttpClient"
+SOURCE_MODULES = ("http_client", "device_screen", "printer", "camera_monitor", "plugin")
 
 
-def replace_import(source, import_line, replacement):
-    if source.count(import_line) != 1:
-        raise ValueError(f"Expected exactly one import matching {import_line.splitlines()[0]!r}")
-    return source.replace(import_line, replacement)
+def bundled_source():
+    parts = []
+    included = set()
+    for module in SOURCE_MODULES:
+        source = (ROOT / "src" / f"{module}.py").read_text(encoding="utf-8")
+        lines = source.splitlines(keepends=True)
+        for statement in ast.parse(source).body:
+            if not isinstance(statement, ast.ImportFrom) or statement.module not in SOURCE_MODULES:
+                continue
+            if statement.module not in included or any(name.asname or name.name == "*" for name in statement.names):
+                raise ValueError(f"Cannot inline import of {statement.module} in {module}.py")
+            for index in range(statement.lineno - 1, statement.end_lineno):
+                lines[index] = ""
+        parts.append("".join(lines).strip())
+        included.add(module)
+    return "\n\n\n".join(parts) + "\n"
 
 
 def build(output_dir=ROOT / "dist", release_tag=None):
@@ -31,7 +39,7 @@ def build(output_dir=ROOT / "dist", release_tag=None):
         raise ValueError("Release tag must match project version v" + project["version"])
     if release_tag is not None and project["version"].endswith(".dev0"):
         raise ValueError("Development versions cannot be published as releases")
-    source = (ROOT / "src/plugin.py").read_text(encoding="utf-8")
+    source = bundled_source()
     if source.count(PAGE_MARKER) != 1:
         raise ValueError("Plugin source must contain exactly one HTML placeholder")
     if source.count(ICON_MARKER) != 1:
@@ -40,11 +48,6 @@ def build(output_dir=ROOT / "dist", release_tag=None):
     # Match Orca's tab label color in both selected and unselected states.
     icon = icon.replace("#249b7c", "#FEFEFE")
     source = source.replace(ICON_MARKER, "ICON = " + repr(icon))
-    transport = (ROOT / "src/http_client.py").read_text(encoding="utf-8")
-    screen = (ROOT / "src/device_screen.py").read_text(encoding="utf-8")
-    screen = replace_import(screen, SCREEN_HTTP_IMPORT + "\n", "")
-    source = replace_import(source, HTTP_IMPORT, transport)
-    source = replace_import(source, SCREEN_IMPORT, screen)
     page = (ROOT / "dist/ui/camera.html").read_text(encoding="utf-8")
     metadata = [
         '# /// script',

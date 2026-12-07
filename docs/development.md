@@ -5,7 +5,9 @@
 Source files are kept separately from the installable plugin:
 
 ```text
-src/plugin.py         Camera logic, worker, and Orca capability
+src/plugin.py         Orca capability, page messages, and preset connection settings
+src/camera_monitor.py Camera playback, page leases, and worker coordination
+src/printer.py        Printer operations and print status interpretation
 src/http_client.py    Typed Moonraker requests, HTTP/WebSocket transport, and authentication
 src/device_screen.py  Printer screen session, snapshot polling, and touch input
 src/camera.html       Self-contained HTML shell and content security policy
