@@ -46,6 +46,8 @@ PREVIEW_LABELS = {
     "stream-waiting": "Camera retry (3s)",  # Temporary interruption without error prose.
     "stream-error": "Camera error (8s)",  # Persistent interruption with error details.
     "light-error": "Light command failed",  # Action feedback beside the light control.
+    "device-screen": "Printer screen",  # Enabled firmware screen with simulated touch input.
+    "device-screen-unavailable": "Printer screen unavailable",  # Enabled screen without a frame.
     "permission-denied": "Preset access denied",  # Consent rejected; playback is blocked.
     "config-missing": "Printer address missing",  # No usable address in plugin Config or the preset.
     "printer-unavailable": "Printer unreachable",  # Connection failure before receiving any camera image.
@@ -53,7 +55,7 @@ PREVIEW_LABELS = {
 
 
 def authorize_preview_scripts(page):
-    """Allow only the final production script and offline fixture bootstrap."""
+    """Allow only the production script and the preview's inline scripts."""
     scripts = re.findall(r"<script>(.*?)</script>", page, re.DOTALL)
     hashes = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(
         script.encode("utf-8")).digest()).decode("ascii") + "'" for script in scripts)
@@ -142,7 +144,7 @@ def screenshot_page(camera=None):
     fixtures["preparing-no-plan"] = dict(fixtures["preparing"], planned_total=None,
                                          material_vendor=None, material_subtype=None, material_profile=None)
     for state in ("camera-webrtc", "camera-snapshots", "camera-busy", "connecting", "stream-waiting", "stream-error",
-                  "light-error"):
+                  "light-error", "device-screen", "device-screen-unavailable"):
         fixtures[state] = dict(fixtures["printing"])
     for state in ("permission-denied", "config-missing", "printer-unavailable"):
         fixtures[state] = {"state": "unavailable"}
@@ -201,6 +203,39 @@ let screenshotAppliedState, screenshotGeneration = 0;
 let screenshotSample, screenshotSuspended = false;
 let screenshotPlaying = false, screenshotMode;
 const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots', 'camera-busy': 'snapshots'};
+let screenResult = '', screenTouch, screenVisible = false;
+let screenView = 0, screenFrame = 0;
+function publishScreen() {
+  let device_screen = null;
+  if (screenshotState === 'device-screen' && !screenVisible) {
+    device_screen = {available:true};
+  } else if (screenshotState === 'device-screen') {
+    const active = screenResult ? '#246b56' : '#2c3742';
+    const label = screenResult || 'Tap or swipe';
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320">' +
+      '<rect width="480" height="320" fill="#14191e"/><rect width="480" height="53" fill="#202830"/>' +
+      '<g fill="#e1e9eb" font-family="system-ui,sans-serif"><text x="24" y="34" font-size="21">Screen preview</text>' +
+      '<text x="240" y="136" text-anchor="middle" font-size="25">Simulated touchscreen</text>' +
+      '<rect x="123" y="177" width="234" height="66" rx="12" fill="' + active + '"/>' +
+      '<text x="240" y="218" text-anchor="middle" font-size="23">' + label + '</text></g></svg>';
+    device_screen = {image:'data:image/svg+xml;base64,' + btoa(svg), frame_id:++screenFrame};
+  } else if (screenshotState === 'device-screen-unavailable') {
+    device_screen = {error:'Check Remote Screen on the printer and try again.'};
+  }
+  screenshotHandler({type:'device_screen', screen_generation:screenshotGeneration, screen_view:screenView, device_screen});
+}
+function setScreenView(message, visible) {
+  const {screen_generation, screen_view} = message;
+  if (screen_generation !== screenshotGeneration || screen_view <= screenView) return;
+  screenView = screen_view;
+  screenVisible = visible;
+  screenTouch = undefined;
+  if (visible) queueMicrotask(() => {
+    if (!screenshotSuspended && screen_generation === screenshotGeneration && screen_view === screenView) {
+      publishScreen();
+    }
+  });
+}
 const copySample = stats => JSON.parse(JSON.stringify(stats));
 function savePreviewState() {
   const hash = '#' + screenshotState;
@@ -250,6 +285,10 @@ function publishScreenshot() {
     screenshotMode = undefined;
     screenshotVideoStarted = null;
     screenshotOffset = 0;
+    screenResult = '';
+    screenTouch = undefined;
+    screenVisible = false;
+    screenView = 0;
     screenshotAppliedState = screenshotState;
     screenshotGeneration++;
   }
@@ -283,8 +322,10 @@ function publishScreenshot() {
     return;
   }
   const offline = screenshotState === 'printer-unavailable';
-  screenshotHandler({type:'target', generation, target:screenshotState === 'status-retrying'
+  const screen_generation = screenshotState.startsWith('device-screen') ? screenshotGeneration : null;
+  screenshotHandler({type:'target', generation, screen_generation, target:screenshotState === 'status-retrying'
     ? 'Workshop printer with a long preset name · printer.example.invalid' : 'Workshop · Snapmaker U1'});
+  if (changed && screen_generation !== null) publishScreen();
   if (screenshotPlaying && !screenshotMode) {
     screenshotHandler({type:'stream_mode', generation, mode:'snapshots'});
   }
@@ -376,7 +417,12 @@ window.previewDriver = {
 window.orca = {
   onMessage(callback) { screenshotHandler = callback; },
   postMessage(message) {
+    if (message.type === 'activity' && !message.active) {
+      screenshotAppliedState = undefined;
+      return;
+    }
     if (message.type === 'activity' && message.active && !screenshotSuspended) {
+      setScreenView(message, message.screen_visible);
       screenshotPlaying = message.playing;
       if (!screenshotPlaying) {
         screenshotMode = undefined;
@@ -399,6 +445,20 @@ window.orca = {
       publishScreenshot();
     }
     if (message.type === 'light') { screenshotLight = message.enabled; if (!screenshotSuspended) publishScreenshot(); }
+    if (message.type === 'device_screen_view') setScreenView(message, message.visible);
+    if (message.type === 'device_screen_touch' && screenshotState === 'device-screen'
+      && screenVisible && message.screen_generation === screenshotGeneration && message.screen_view === screenView) {
+      const { phase, x, y } = message;
+      if (phase === 'down') screenTouch = { x, y, swiped: false };
+      if (phase === 'move' && screenTouch && Math.hypot(x - screenTouch.x, y - screenTouch.y) > 0.08) {
+        screenTouch.swiped = true;
+      }
+      if (phase === 'up' && screenTouch) {
+        screenResult = screenTouch.swiped ? 'Swipe received' : 'Touch received';
+        screenTouch = undefined;
+        publishScreen();
+      }
+    }
   }
 };
 if (rememberPreviewState) window.addEventListener('hashchange', () => {

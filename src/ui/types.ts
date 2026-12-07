@@ -101,15 +101,50 @@ export interface HostMessage {
   mode?: StreamMode;
   video_busy?: true;
   stream_switch?: true;
+  screen_generation?: number | null;
+  screen_view?: number;
+  device_screen?: DeviceScreenUpdate | null;
 }
 
+export type DeviceScreenFrame = { image: string; frame_id: number };
+export type DeviceScreenUpdate = { available: true } | DeviceScreenFrame | { error: string };
+export type ScreenFrameSettlement = { frame_id: number; loaded: boolean };
+export type ScreenTouchPhase =
+  | 'down' // Start a touch at this point.
+  | 'move' // Move the active touch.
+  | 'up'; // Release the active touch.
+
 type PageMessage =
-  | { type: 'activity'; active: true; playing: boolean; generation?: number; mode?: StreamMode }
+  | {
+      type: 'activity';
+      active: true;
+      playing: boolean;
+      generation?: number;
+      mode?: StreamMode;
+      screen_generation?: number;
+      screen_view?: number;
+      screen_visible?: boolean;
+      screen_frame?: ScreenFrameSettlement;
+    }
   | { type: 'activity'; active: false; generation?: number }
   | { type: 'light'; enabled: boolean; generation: number }
   | { type: 'frame' | 'video_failed'; generation: number }
   | { type: 'video_answer'; sdp: string; generation: number }
-  | { type: 'stream_mode'; mode: StreamMode; generation: number };
+  | { type: 'stream_mode'; mode: StreamMode; generation: number }
+  | { type: 'device_screen_view'; screen_generation: number; screen_view: number; visible: boolean }
+  | ({
+      type: 'device_screen_frame';
+      screen_generation: number;
+      screen_view: number;
+    } & ScreenFrameSettlement)
+  | {
+      type: 'device_screen_touch';
+      screen_generation: number;
+      screen_view: number;
+      phase: ScreenTouchPhase;
+      x: number;
+      y: number;
+    };
 
 export interface OrcaBridge {
   onMessage(callback: (message: HostMessage) => void): void;

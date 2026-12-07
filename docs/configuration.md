@@ -37,6 +37,19 @@ The manual host does not reuse the selected preset's API key.
 For an authenticated printer, use a selected preset that exposes both the host and API key through Orca's API.
 See [connection discovery](reference.md#connection-discovery) for the API limitations.
 
+## Printer screen
+
+The printer screen requires Snapmaker U1 Extended Firmware.
+In the firmware settings, turn on **Web → Remote Screen Access**.
+Orca shows the screen control automatically when the printer reports that Remote Screen Access is enabled.
+
+The screen starts collapsed beside Light when there is room. Click the **Printer screen** pill to open it in place.
+The plugin fetches screen frames only while it is open.
+Drag the top-left grip to move the screen.
+Use the focus button to enlarge it, or minimize it to a single line and click that line to restore it.
+Hold the lock button to enable taps and swipes.
+Click the lock again to disable touch.
+
 ## Camera diagnostics
 
 Restart OrcaSlicer and reproduce the problem. Open **Help > Show Configuration Folder**,

@@ -476,6 +476,181 @@ def check_fan_hover(client):
     client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0})
 
 
+def check_screen_touch(client):
+    def point(selector, fraction=.5):
+        return client.evaluate(f"""(() => {{
+          const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+          return {{x: r.left + r.width * {fraction}, y: r.top + r.height / 2}};
+        }})()""")
+
+    def mouse(event, position):
+        client.call("Input.dispatchMouseEvent", {"type": event, "button": "left", "clickCount": 1, **position})
+
+    lock = point('#device-screen .lock')
+    mouse("mousePressed", lock)
+    mouse("mouseReleased", lock)
+    unlocked = """document.querySelector('[aria-label="Printer touchscreen"]').getAttribute('aria-disabled') === 'false'"""
+    if client.evaluate(unlocked):
+        raise ValueError("A click must not unlock the printer screen")
+    mouse("mousePressed", lock)
+    client.wait_for(unlocked)
+    mouse("mouseReleased", lock)
+
+    image = client.evaluate("document.querySelector('#device-screen img').src")
+    start = point('#device-screen .screen', .3)
+    end = point('#device-screen .screen', .7)
+    mouse("mousePressed", start)
+    client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "buttons": 1, **end})
+    mouse("mouseReleased", end)
+    client.wait_for("document.querySelector('#device-screen img').src !== " + json.dumps(image))
+
+
+def check_device_screen(client, state):
+    client.evaluate("""(async () => {
+      const card = document.querySelector('#device-screen');
+      const collapse = card?.querySelector('[aria-label="Collapse printer screen"]');
+      if (!collapse) return;
+      collapse.click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const animations = card.querySelector('.screen-motion').getAnimations();
+      await Promise.allSettled(animations.map(animation => animation.finished));
+    })()""")
+    if client.evaluate("innerWidth > 1080 && innerHeight > 550"):
+        problem = client.evaluate("""(async () => {
+          const header = document.querySelector('header');
+          const summary = header.firstElementChild;
+          const light = document.querySelector('#light');
+          const card = document.querySelector('#device-screen');
+          const layout = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const besideLight = () => {
+            const pill = card.getBoundingClientRect();
+            const lamp = light.getBoundingClientRect();
+            return Math.abs(pill.top - lamp.top) <= 1 && pill.right <= lamp.left;
+          };
+          if (!besideLight()) return 'The desktop pill must start beside the Light control';
+          summary.style.minWidth = (light.getBoundingClientRect().left - summary.getBoundingClientRect().left - 40) + 'px';
+          await layout();
+          const pill = card.getBoundingClientRect();
+          const fellBelow = pill.top >= header.getBoundingClientRect().bottom &&
+            Math.abs(pill.right - light.getBoundingClientRect().right) <= 1;
+          summary.style.removeProperty('min-width');
+          await layout();
+          return fellBelow && besideLight() ? '' : 'The pill must follow available header space as the title grows and shrinks';
+        })()""")
+        if problem:
+            raise ValueError(problem)
+    client.evaluate("""document.querySelector('#device-screen [aria-label="Show printer screen"]')?.click()""")
+    if state == "device-screen":
+        client.wait_for("document.querySelector('#device-screen img')?.naturalWidth > 0")
+        client.evaluate("""Promise.allSettled(document.querySelector('.screen-motion')
+          .getAnimations({subtree:true}).map(animation => animation.finished))""")
+        check_screen_touch(client)
+    else:
+        client.wait_for("Boolean(document.querySelector('#device-screen [role=status]'))")
+    problem = client.evaluate("""(async () => {
+      const card = document.querySelector('#device-screen');
+      const viewer = document.querySelector('.viewer').getBoundingClientRect();
+      const fits = () => {
+        const {left, top, right, bottom} = card.getBoundingClientRect();
+        return left >= viewer.left && top >= viewer.top &&
+          right <= viewer.right && bottom <= Math.min(viewer.bottom, innerHeight);
+      };
+      if (!card || !fits()) return 'Printer screen does not fit in the camera view';
+      const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const settleSize = async () => {
+        await nextFrame();
+        const animations = card.querySelector('.screen-motion')?.getAnimations() ?? [];
+        await Promise.allSettled(animations.map(animation => animation.finished));
+        return animations.length > 0;
+      };
+      await settleSize();
+      const image = card.querySelector('img');
+      if (image) {
+        const center = element => {
+          const rect = element.getBoundingClientRect();
+          return (rect.top + rect.bottom) / 2;
+        };
+        const lockAligned = () =>
+          Math.abs(center(card.querySelector('.lock .chip')) - center(card.querySelector('.status > span'))) <= 1;
+        if (!lockAligned()) return 'Printer screen lock is misaligned with the help text';
+        const width = image.getBoundingClientRect().width;
+        const focus = card.querySelector('button[aria-label="Focus printer screen"]');
+        focus.click();
+        const animated = await settleSize();
+        const rect = card.getBoundingClientRect();
+        const centered = Math.abs((rect.left + rect.right) / 2 - innerWidth / 2) <= 1 &&
+          Math.abs((rect.top + rect.bottom) / 2 - (viewer.top + innerHeight) / 2) <= 1;
+        const scale = image.getBoundingClientRect().width / width;
+        const hasGrip = card.querySelector('button[aria-label="Move printer screen"]');
+        const focused = document.querySelector('#device-screen-scrim') && fits() && centered &&
+          Math.abs(scale - 1.5) <= .01 && !hasGrip && lockAligned();
+        focus.click();
+        await settleSize();
+        if (!focused) return 'Focused screen must be centered at 1.5× with its lock aligned and no drag grip';
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !animated) return 'The screen size change must animate';
+      } else if (!card.querySelector('[role=status]')?.textContent.trim()) {
+        return 'Printer screen recovery hint is missing';
+      }
+      const grip = () => card.querySelector('button[aria-label="Move printer screen"]');
+      const checkMinimizeMotion = image && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const surface = card.querySelector('.screen-motion');
+      if (checkMinimizeMotion) {
+        grip().dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true}));
+        await nextFrame();
+      }
+      const beforeMinimize = surface.getBoundingClientRect();
+      const screen = () => card.querySelector('button[aria-label="Printer touchscreen"]');
+      card.querySelector('button[aria-label="Collapse printer screen"]').click();
+      if (checkMinimizeMotion) {
+        await nextFrame();
+        const dock = card.getBoundingClientRect();
+        const label = card.querySelector('.restore-label');
+        let shrank = false;
+        let traveled = false;
+        const deadline = performance.now() + 1000;
+        do {
+          await nextFrame();
+          const rect = surface.getBoundingClientRect();
+          const moved = Math.abs(rect.right - beforeMinimize.right) > 1 ||
+            Math.abs(rect.top - beforeMinimize.top) > 1;
+          const atDock = Math.abs(rect.right - dock.right) <= 1 && Math.abs(rect.top - dock.top) <= 1;
+          if (!moved && rect.height < beforeMinimize.height && rect.height > dock.height) shrank = true;
+          if (moved && !atDock && Math.abs(rect.height - dock.height) <= 1) traveled = true;
+          if (getComputedStyle(label).opacity !== '0') {
+            if (!atDock || !shrank || !traveled) {
+              return 'The screen must shrink in place, then travel before revealing the dock label';
+            }
+            break;
+          }
+        } while (performance.now() < deadline);
+        if (getComputedStyle(label).opacity !== '1') return 'The minimized label never appeared';
+      }
+      await settleSize();
+      const restore = card.querySelector('button[aria-label="Show printer screen"]');
+      const pill = card.getBoundingClientRect();
+      const light = document.querySelector('#light').getBoundingClientRect();
+      const beside = Math.abs(pill.top - light.top) <= 1 && pill.right <= light.left;
+      const below = pill.top >= document.querySelector('header').getBoundingClientRect().bottom &&
+        Math.abs(pill.right - light.right) <= 1;
+      const collapsed = fits() && Math.abs(pill.height - light.height) <= 1 &&
+        (beside || (innerWidth <= 1080 && below)) &&
+        grip().getBoundingClientRect().top === restore.getBoundingClientRect().top;
+      restore.click();
+      await settleSize();
+      if (!collapsed) return 'Collapsed screen pill must match the Light control and dock beside it or below the header';
+      if (image && screen()?.getAttribute('aria-disabled') !== 'true') {
+        return 'Reopening a minimized printer screen must require unlocking touch again';
+      }
+      const restored = card.getBoundingClientRect();
+      const anchored = Math.abs(restored.right - pill.right) <= 1 ||
+        Math.abs(restored.left - pill.left) <= 1 || restored.left <= 9;
+      return fits() && anchored && Math.abs(restored.top - pill.top) <= 1
+        ? '' : 'The screen must open from the collapsed pill and stay in the viewport';
+    })()""")
+    if problem:
+        raise ValueError(problem)
+
+
 def review(directory, output, states, widths, gifs=False, height=900):
     entry = Path(directory).resolve() / "index.html"
     if not entry.is_file():
@@ -497,6 +672,7 @@ def review(directory, output, states, widths, gifs=False, height=900):
             rows = []
             for state in states:
                 camera_preview = state in {"camera-webrtc", "camera-snapshots", "camera-busy"}
+                screen_preview = state in {"device-screen", "device-screen-unavailable"}
                 client.evaluate("""(async () => {
                   window.previewDriver.selectState(%s);
                   document.querySelector('.viewer').scrollTop = 0;
@@ -513,6 +689,11 @@ def review(directory, output, states, widths, gifs=False, height=900):
                       const image = document.querySelector('#image');
                       return !image.hidden && image.complete && image.naturalWidth > 0;
                     })()""")
+                if screen_preview:
+                    try:
+                        check_device_screen(client, state)
+                    except ValueError as error:
+                        errors.append(f"{state} at {width}px: {error}")
                 if camera_preview or state == "preparing":
                     scroll_to(client, ".stream-controls")
                     if not camera_preview:
@@ -746,7 +927,7 @@ def review(directory, output, states, widths, gifs=False, height=900):
                     (output / row["profile"]).write_bytes(base64.b64decode(data))
                     client.evaluate(f"{tab}.blur()")
                     client.evaluate("new Promise(resolve => setTimeout(resolve, 280))")
-                client.screenshot(output / row["screenshot"], full=camera_preview)
+                client.screenshot(output / row["screenshot"], full=camera_preview or screen_preview)
                 client.evaluate("document.querySelector('.viewer').scrollTop = 0")
                 row["header"] = f"{state}-{width}-header.png"
                 clip = client.evaluate("(() => { const r=document.querySelector('header').getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}; })()")

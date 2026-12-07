@@ -172,6 +172,8 @@ const stubImageURLs = (window) => {
       'stream-waiting': 'printing',
       'stream-error': 'printing',
       'light-error': 'printing',
+      'device-screen': 'printing',
+      'device-screen-unavailable': 'printing',
       'permission-denied': 'unavailable',
       'config-missing': 'unavailable',
       'printer-unavailable': 'unavailable',
@@ -197,6 +199,11 @@ const stubImageURLs = (window) => {
       }
       await settle();
       assert.equal(doc.getElementById('stats').dataset.state, rendered, state);
+      assert.equal(
+        Boolean(doc.getElementById('device-screen')),
+        state.startsWith('device-screen'),
+        state,
+      );
       if (state.startsWith('status-')) {
         const delivery = doc.getElementById('status-delivery');
         const age = doc.getElementById('status-age');

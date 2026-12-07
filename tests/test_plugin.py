@@ -7,7 +7,7 @@ import re
 import socket
 import struct
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 import sys
 import threading
 import time
@@ -134,6 +134,82 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+@pytest.mark.parametrize("kind", ["device_screen_touch", "stream_mode"])
+def test_page_command_recovers_when_config_changes_before_activity(http_endpoint, kind):
+    page = plugin.U1Page()
+    config = dict(page.get_default_config(), host=http_endpoint)
+    page.get_config = lambda: json.dumps(config)
+    activity = {"type": "activity", "active": True, "playing": True}
+    messages = []
+
+    def post_message(message):
+        if message.get("type") in ("selection_changed", "target"):
+            messages.append(message)
+        if message.get("type") == "selection_changed":
+            page.on_message(activity)
+
+    page.post_message = post_message
+    try:
+        page.on_message(activity)
+        selection, = messages
+        if kind == "device_screen_touch":
+            command = {"screen_generation": selection["screen_generation"], "phase": "down", "x": .5, "y": .5}
+        else:
+            command = {"generation": selection["generation"], "mode": "webrtc"}
+
+        config["allow_preset_connection"] = False
+        page.on_message(dict(command, type=kind))
+        page.on_message(dict(command, type=kind))
+
+        assert [message["type"] for message in messages] == ["target", "selection_changed", "target"]
+        recovered = messages[-1]
+        assert recovered["target"] == selection["target"]
+        assert recovered["generation"] > selection["generation"]
+        assert recovered["screen_generation"] > selection["screen_generation"]
+        assert recovered["mode"] == selection["mode"]
+    finally:
+        page.on_unload()
+
+
+def test_stale_activity_during_config_change_does_not_keep_old_screen_session(http_endpoint):
+    page = plugin.U1Page()
+    config = dict(page.get_default_config(), host=http_endpoint)
+    activity = {"type": "activity", "active": True, "playing": False}
+    targets = []
+    change_settings = False
+
+    def read_config():
+        nonlocal change_settings
+        if change_settings:
+            change_settings = False
+            page.on_message(dict(activity, generation=targets[-1]["generation"], playing=True))
+            config["allow_preset_connection"] = False
+        return json.dumps(config)
+
+    def post_message(message):
+        if message.get("type") == "target":
+            targets.append(message)
+
+    page.get_config = read_config
+    page.post_message = post_message
+    try:
+        page.on_message(activity)
+        initial, = targets
+        assert initial["screen_generation"] is not None
+        change_settings = True
+        page.on_message(dict(activity, generation=initial["generation"]))
+        _, playing = targets
+        assert playing["generation"] > initial["generation"]
+        assert playing["screen_generation"] == initial["screen_generation"]
+
+        page.on_message(dict(activity, generation=playing["generation"], playing=True))
+        assert len(targets) == 3
+        assert targets[-1]["generation"] > playing["generation"]
+        assert targets[-1]["screen_generation"] > playing["screen_generation"]
+    finally:
+        page.on_unload()
 
 
 class WebSocketServer(ThreadingHTTPServer):
@@ -2903,7 +2979,7 @@ def heartbeat_page(make_page, monkeypatch):
                                   config={"allow_preset_connection": True}, targets=[])
     monkeypatch.setattr(plugin, "time", types.SimpleNamespace(monotonic=lambda: state.now))
     monkeypatch.setattr(plugin, "threading", types.SimpleNamespace(
-        Condition=threading.Condition, Thread=lambda **kwargs: Mock()))
+        Condition=threading.Condition, Lock=threading.Lock, Thread=lambda **kwargs: Mock()))
     state.page = make_page(state.values, state.config, file="/profiles/selected.json")
     state.monitor = plugin.Monitor(state.targets.append)
     state.page.monitor = state.monitor

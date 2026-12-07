@@ -1,3 +1,4 @@
+import { DeviceScreenSession } from './device-screen-session.svelte';
 import { SnapshotPlayback } from './playback/snapshots.svelte';
 import { StreamMode } from './playback/mode';
 import { PlaybackState } from './playback/strategy';
@@ -91,10 +92,13 @@ export class Camera {
     [StreamMode.WebRTC]: new WebRTCPlayback(),
   } satisfies Record<StreamMode, PlaybackStrategy>;
 
+  readonly screen: DeviceScreenSession;
+
   constructor(
     private bridge: OrcaBridge,
     viewport: HTMLElement,
   ) {
+    this.screen = new DeviceScreenSession(this.bridge, () => this.active);
     viewport.append(...Object.values(this.strategies).map((strategy) => strategy.element));
   }
 
@@ -281,12 +285,14 @@ export class Camera {
         ? { mode: this.selectedMode }
         : {}),
       ...(this.generation >= 0 ? { generation: this.generation } : {}),
+      ...this.screen.activityFields,
     });
   };
 
   private hide = () => {
     this.stop();
     this.resetStatus();
+    this.screen.hide();
     this.active = false;
     this.lightDisabled = true;
     this.bridge.postMessage({
@@ -304,6 +310,7 @@ export class Camera {
     if (data.type === 'selection_changed') {
       this.generation = -1;
       this.resetStatus();
+      this.screen.select(null);
       this.stop();
       this.supported = false;
       this.lightDisabled = true;
@@ -335,6 +342,11 @@ export class Camera {
       }
       this.generation = data.generation;
       this.target = data.target;
+      this.screen.select(data.screen_generation ?? null);
+      return;
+    }
+    if (data.type === 'device_screen') {
+      this.screen.receive(data);
       return;
     }
     if (data.generation !== undefined && data.generation !== this.generation) {
@@ -344,6 +356,7 @@ export class Camera {
       this.setStats(null, true);
       if (typeof data.supported === 'boolean') {
         this.resetStatus();
+        this.screen.select(null);
         this.targetUnavailable = true;
         this.generation = -1;
         this.stop();
