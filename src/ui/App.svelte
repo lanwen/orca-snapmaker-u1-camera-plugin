@@ -6,7 +6,7 @@
   import PrintState from './PrintState.svelte';
   import LightControl from './LightControl.svelte';
   import StreamControls from './StreamControls.svelte';
-  import DeviceScreen from './DeviceScreen.svelte';
+  import ScreenDock from './ScreenDock.svelte';
   import { StatusDelivery, StreamState } from './types';
 
   const statusAnnouncements = {
@@ -16,9 +16,6 @@
   } satisfies Record<StatusDelivery, string>;
 
   let viewport: HTMLDivElement;
-  let screenDock = $state<HTMLDivElement>();
-  let screenDockBelow = $state(false);
-  let screenPillHeight = $state(0);
   let windowWidth = $state(0);
   let windowHeight = $state(0);
   const compact = $derived(windowWidth <= 1080 || windowHeight <= 550);
@@ -58,24 +55,6 @@
       recommendation: boundary < 0 ? '' : message.slice(boundary + 2),
     };
   });
-
-  function attachScreenDock(pill: HTMLElement) {
-    const slot = screenDock;
-    if (!slot) {
-      return;
-    }
-    const placePill = () => {
-      const { width, height } = pill.getBoundingClientRect();
-      screenDockBelow = width > slot.clientWidth;
-      screenPillHeight = height;
-    };
-
-    const observer = new ResizeObserver(placePill);
-    observer.observe(slot);
-    observer.observe(pill);
-    placePill();
-    return () => observer.disconnect();
-  }
 
   onMount(() => {
     camera = new Camera(window.orca, viewport);
@@ -125,24 +104,7 @@
     </div>
     {#if compact}<FanIslands stats={camera?.stats ?? null} inHeader />{/if}
     <div class="header-controls">
-      {#if camera?.deviceScreen}
-        <div
-          class="screen-dock"
-          class:below={screenDockBelow}
-          style:--screen-pill-height={`${screenPillHeight}px`}
-          bind:this={screenDock}
-        >
-          {#key camera.deviceScreenGeneration}
-            <DeviceScreen
-              screen={camera.deviceScreen}
-              onframe={camera.settleDeviceScreenFrame}
-              onview={camera.setDeviceScreenVisible}
-              ontouch={camera.touchDeviceScreen}
-              attachDock={attachScreenDock}
-            />
-          {/key}
-        </div>
-      {/if}
+      {#if camera}<ScreenDock session={camera.screen} />{/if}
       <div class="light-area" data-error={Boolean(camera?.lightError) || undefined}>
         <LightControl
           value={camera?.light ?? null}
@@ -458,24 +420,6 @@
   .header-controls:has(> .light-area[data-error]) {
     --light-padding: 10px;
     --light-border-width: 1px;
-  }
-  .screen-dock {
-    flex: 1 1 0;
-  }
-  .screen-dock:not(.below) {
-    position: relative;
-  }
-  .screen-dock > :global(#device-screen.docked) {
-    position: absolute;
-    inset: var(--light-inset) 0 auto auto;
-  }
-  .screen-dock.below > :global(#device-screen.docked) {
-    inset: clamp(
-        calc(100% - var(--header-bottom-padding)),
-        calc(100vh - var(--viewer-top, 0px) - var(--screen-pill-height)),
-        calc(100% + var(--screen-gap))
-      )
-      calc(var(--header-inline-padding) + var(--light-inset)) auto auto;
   }
   .light-area {
     display: grid;

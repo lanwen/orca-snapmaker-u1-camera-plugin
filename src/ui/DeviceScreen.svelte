@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { ImageFrame } from './image-frame';
+  import ScreenLock from './ScreenLock.svelte';
+  import ScreenSurface from './ScreenSurface.svelte';
   import type { DeviceScreenFrame, DeviceScreenUpdate, ScreenTouchPhase } from './types';
 
-  const unlockMs = 600;
   const frameRadius = 15;
   const tabWidth = 39;
   const resizeDuration = 200;
@@ -24,16 +24,20 @@
   } = $props();
 
   type Position = { x: number; y: number };
-  let collapsed = $state(true);
-  let focused = $state(false);
+  type ScreenMode =
+    | 'collapsed' // A small pill at the dock or at a dragged position.
+    | 'floating' // The open screen beside the camera controls.
+    | 'focused'; // The enlarged screen over a dimmed camera.
+  let mode = $state<ScreenMode>('collapsed');
+  const collapsed = $derived(mode === 'collapsed');
+  const focused = $derived(mode === 'focused');
   let invalidFrame = $state<number>();
   let locked = $state(true);
   let holding = $state(false);
   let prompted = $state(false);
-  let floatingPosition = $state<Position>();
-  let collapsedPosition = $state<Position>();
+  let placement = $state<Position>();
   let restoreFrom: DOMRect | undefined;
-  const position = $derived(collapsed ? collapsedPosition : focused ? undefined : floatingPosition);
+  const position = $derived(focused ? undefined : placement);
   const docked = $derived(collapsed && !position);
   let card: HTMLElement;
   let surface: HTMLDivElement;
@@ -45,15 +49,10 @@
   let statusHeight = $state(28);
   let restoreButton = $state<HTMLButtonElement>();
   let focusButton = $state<HTMLButtonElement>();
-  let holdTimer: number | undefined;
   let promptTimer: number | undefined;
-  let pointerStartedLocked = false;
-  let keyboardHold = false;
   let drag: { pointer: number; offsetX: number; offsetY: number } | undefined;
-  let contact: { pointer: number; sent: Position; sentAt: number } | undefined;
-  let touching = $state(false);
-  let trace = $state.raw<Position[]>([]);
-  const touchPoint = $derived(trace[trace.length - 1]);
+  let lock = $state<ScreenLock>();
+  let touchscreen = $state<ScreenSurface>();
   const frameOutline = $derived.by(() => {
     if (!frameWidth || !frameHeight || (!focused && !gripHeight)) {
       return '';
@@ -84,7 +83,6 @@
     ].join(' ');
   });
 
-  const label = $derived(locked ? 'Hold to enable touch' : 'Lock touch');
   const focusLabel = $derived(
     focused ? 'Return printer screen to floating view' : 'Focus printer screen',
   );
@@ -96,40 +94,11 @@
         ? 'Printer screen unavailable. The image could not be displayed.'
         : '',
   );
-  const help = $derived(
-    holding
-      ? 'Keep holding to enable touch…'
-      : !locked
-        ? 'Touch on · Disable with lock'
-        : prompted
-          ? 'Touch is locked · Hold the lock to unlock'
-          : 'View only · Hold the lock to interact',
-  );
-
-  $effect(() => {
-    if (!frame || failure) {
-      cancelHold();
-      finishTouch();
+  function settleFrame(current: DeviceScreenFrame, loaded: boolean) {
+    if (!loaded) {
+      invalidFrame = current.frame_id;
     }
-  });
-
-  function attachFrame(element: HTMLImageElement) {
-    const loader = new ImageFrame(element);
-    $effect(() => {
-      const current = frame;
-      if (current) {
-        loader.show(current.image, (loaded) => {
-          if (current !== frame) {
-            return;
-          }
-          if (!loaded) {
-            invalidFrame = current.frame_id;
-          }
-          onframe(current, loaded);
-        });
-      }
-    });
-    return () => loader.clear();
+    onframe(current, loaded);
   }
 
   $effect(() => {
@@ -138,139 +107,15 @@
     }
   });
 
-  function cancelHold() {
-    window.clearTimeout(holdTimer);
-    holding = false;
-  }
-
-  function startHold() {
-    if (!locked || holding || !frame || failure) {
-      return;
-    }
-    holding = true;
-    holdTimer = window.setTimeout(() => {
-      holding = false;
-      prompted = false;
-      locked = false;
-    }, unlockMs);
-  }
-
   function showHoldHint() {
     prompted = true;
     window.clearTimeout(promptTimer);
     promptTimer = window.setTimeout(() => (prompted = false), 2000);
   }
 
-  function lockPointerDown(event: PointerEvent) {
-    if (event.button !== 0 || !event.isPrimary) {
-      return;
-    }
-    pointerStartedLocked = locked;
-    startHold();
-  }
-
-  function lockPointerMove(event: PointerEvent) {
-    if (!holding) {
-      return;
-    }
-    const { left, right, top, bottom } = (
-      event.currentTarget as HTMLElement
-    ).getBoundingClientRect();
-    if (
-      event.clientX < left ||
-      event.clientX >= right ||
-      event.clientY < top ||
-      event.clientY >= bottom
-    ) {
-      cancelHold();
-    }
-  }
-
-  function lockClick(event: MouseEvent) {
-    const heldWithPointer = event.detail !== 0 && pointerStartedLocked;
-    pointerStartedLocked = false;
-    if (locked) {
-      showHoldHint();
-    } else if (!heldWithPointer) {
-      finishTouch();
-      locked = true;
-    }
-  }
-
-  function lockKeyDown(event: KeyboardEvent) {
-    if ((locked || keyboardHold) && (event.key === ' ' || event.key === 'Enter')) {
-      event.preventDefault();
-      if (!event.repeat) {
-        keyboardHold = true;
-        startHold();
-      }
-    }
-  }
-
-  function lockKeyUp(event: KeyboardEvent) {
-    if (event.key === ' ' || event.key === 'Enter') {
-      if (keyboardHold) {
-        event.preventDefault();
-      }
-      keyboardHold = false;
-      cancelHold();
-    }
-  }
-
-  function point(event: PointerEvent): Position {
-    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(0.999999, (event.clientX - bounds.left) / bounds.width)),
-      y: Math.max(0, Math.min(0.999999, (event.clientY - bounds.top) / bounds.height)),
-    };
-  }
-
-  function startTouch(event: PointerEvent) {
-    if (event.button !== 0 || !event.isPrimary || contact) {
-      return;
-    }
-    if (locked) {
-      showHoldHint();
-      return;
-    }
-    const start = point(event);
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    contact = { pointer: event.pointerId, sent: start, sentAt: event.timeStamp };
-    trace = [start];
-    touching = true;
-    ontouch('down', start.x, start.y);
-  }
-
-  function moveTouch(event: PointerEvent) {
-    if (contact?.pointer !== event.pointerId) {
-      return;
-    }
-    const next = point(event);
-    trace = [...trace.slice(-11), next];
-    if (event.timeStamp - contact.sentAt >= 30) {
-      ontouch('move', next.x, next.y);
-      contact.sent = next;
-      contact.sentAt = event.timeStamp;
-    }
-  }
-
-  function finishTouch(event?: PointerEvent) {
-    if (!contact || (event && contact.pointer !== event.pointerId)) {
-      return;
-    }
-    const end = event?.type === 'pointerup' ? point(event) : (touchPoint ?? contact.sent);
-    if (end.x !== contact.sent.x || end.y !== contact.sent.y) {
-      ontouch('move', end.x, end.y);
-    }
-    ontouch('up', end.x, end.y);
-    contact = undefined;
-    touching = false;
-    trace = [...trace.slice(-11), end];
-  }
-
-  function stopHolding() {
-    cancelHold();
-    finishTouch();
+  function cancelInteractions() {
+    lock?.cancelHold();
+    touchscreen?.finishTouch();
   }
 
   function boundedPosition(x: number, y: number): Position {
@@ -288,12 +133,7 @@
       return;
     }
     restoreFrom = undefined;
-    const next = boundedPosition(x, y);
-    if (collapsed) {
-      collapsedPosition = next;
-    } else {
-      floatingPosition = next;
-    }
+    placement = boundedPosition(x, y);
   }
 
   function startDrag(event: PointerEvent) {
@@ -344,10 +184,7 @@
     }
     if (!collapsed && !focused && restoreFrom) {
       const fromRight = restoreFrom.right - card.getBoundingClientRect().width;
-      floatingPosition = boundedPosition(
-        fromRight >= 8 ? fromRight : restoreFrom.left,
-        restoreFrom.top,
-      );
+      placement = boundedPosition(fromRight >= 8 ? fromRight : restoreFrom.left, restoreFrom.top);
     } else if (position) {
       move(position.x, position.y);
     }
@@ -444,17 +281,16 @@
 
   async function toggleCollapsed() {
     const change = beginSizeChange();
-    stopHolding();
+    cancelInteractions();
     restoreFrom = collapsed ? card.getBoundingClientRect() : undefined;
-    collapsed = !collapsed;
+    mode = collapsed ? 'floating' : 'collapsed';
+    placement = undefined;
     frameWidth = 0;
     frameHeight = 0;
     gripHeight = 0;
     if (collapsed) {
       locked = true;
-      collapsedPosition = undefined;
     }
-    focused = false;
     onview(!collapsed);
     if (!(await animateSize(change))) {
       return;
@@ -468,8 +304,8 @@
 
   function toggleFocus() {
     const change = beginSizeChange();
-    stopHolding();
-    focused = !focused;
+    cancelInteractions();
+    mode = focused ? 'floating' : 'focused';
     drag = undefined;
     focusButton?.focus();
     void animateSize(change);
@@ -496,13 +332,11 @@
   onDestroy(() => {
     layoutChange++;
     stopSizeAnimations();
-    finishTouch();
-    window.clearTimeout(holdTimer);
     window.clearTimeout(promptTimer);
   });
 </script>
 
-<svelte:window onresize={fit} onblur={stopHolding} onkeydown={handleKeys} />
+<svelte:window onresize={fit} onblur={cancelInteractions} onkeydown={handleKeys} />
 
 {#snippet grip()}
   <button
@@ -534,7 +368,6 @@
   class:positioned={position !== undefined}
   style:--screen-left={position && `${position.x}px`}
   style:--screen-top={position && `${position.y}px`}
-  style:--unlock-time={`${unlockMs}ms`}
   style:--frame-radius={`${frameRadius}px`}
   style:--tab-width={`${tabWidth}px`}
   style:--status-height={`${statusHeight}px`}
@@ -594,37 +427,14 @@
           </button>
         </div>
         {#if frame && !failure}
-          <button
-            class="lock"
-            class:enabled={!locked}
-            class:holding
-            type="button"
-            aria-label={label}
-            title={label}
-            onpointerdown={lockPointerDown}
-            onpointermove={lockPointerMove}
-            onpointerleave={cancelHold}
-            onpointerup={cancelHold}
-            onpointercancel={cancelHold}
-            onkeydown={lockKeyDown}
-            onkeyup={lockKeyUp}
-            onblur={() => {
-              keyboardHold = false;
-              cancelHold();
-            }}
-            oncontextmenu={(event) => event.preventDefault()}
-            onclick={lockClick}
-          >
-            <span class="chip">
-              <svg class="hold-ring" viewBox="0 0 32 32" aria-hidden="true">
-                <rect x="1" y="1" width="30" height="30" rx="9" pathLength="100" />
-              </svg>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="5" y="11" width="14" height="10" rx="2" />
-                <path d={locked ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} />
-              </svg>
-            </span>
-          </button>
+          <ScreenLock
+            bind:this={lock}
+            bind:locked
+            bind:holding
+            onlock={() => touchscreen?.finishTouch()}
+            onunlock={() => (prompted = false)}
+            onprompt={showHoldHint}
+          />
         {/if}
       </div>
       {#if frameOutline}
@@ -637,59 +447,18 @@
           <path d={frameOutline} vector-effect="non-scaling-stroke" />
         </svg>
       {/if}
-      <div class="panel">
-        {#if frame && !failure}
-          <button
-            class="screen"
-            class:enabled={!locked}
-            class:prompted
-            type="button"
-            aria-label="Printer touchscreen"
-            aria-disabled={locked}
-            tabindex={-1}
-            onpointerdown={startTouch}
-            onpointermove={moveTouch}
-            onpointerup={finishTouch}
-            onpointercancel={finishTouch}
-            onlostpointercapture={finishTouch}
-            oncontextmenu={(event) => event.preventDefault()}
-          >
-            <img alt="Live printer screen" draggable="false" {@attach attachFrame} />
-            {#if touchPoint}
-              <span class="touch-feedback" class:touching aria-hidden="true">
-                <svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
-                  <polyline
-                    points={trace.map(({ x, y }) => `${x * 1000},${y * 1000}`).join(' ')}
-                    vector-effect="non-scaling-stroke"
-                  />
-                </svg>
-                <span
-                  class="touch-point"
-                  style:left={`${touchPoint.x * 100}%`}
-                  style:top={`${touchPoint.y * 100}%`}
-                ></span>
-              </span>
-            {/if}
-          </button>
-          <div
-            class="status"
-            class:enabled={!locked}
-            class:prompted
-            class:holding
-            role="status"
-            bind:offsetHeight={statusHeight}
-          >
-            {#if !locked}
-              <svg class="lock-pointer" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M10 6H2m3-3L2 6l3 3" />
-              </svg>
-            {/if}
-            <span>{help}</span>
-          </div>
-        {:else}
-          <div class="failure" role="status">{failure || 'Waiting for the printer screen…'}</div>
-        {/if}
-      </div>
+      <ScreenSurface
+        bind:this={touchscreen}
+        bind:statusHeight
+        {frame}
+        {failure}
+        {locked}
+        {holding}
+        {prompted}
+        onprompt={showHoldHint}
+        onframe={settleFrame}
+        {ontouch}
+      />
     {/if}
   </div>
 </section>
@@ -772,8 +541,7 @@
     border-top-left-radius: inherit;
   }
   .tabs button,
-  .grip,
-  .lock {
+  .grip {
     display: grid;
     place-items: center;
     width: var(--tab-width);
@@ -794,26 +562,18 @@
   .tabs button:last-child {
     border-bottom-left-radius: var(--frame-radius);
   }
-  .lock {
-    position: relative;
-    height: max(28px, var(--status-height));
-    margin-bottom: 1px;
-    background: transparent;
-    touch-action: none;
-  }
   button:focus-visible {
     z-index: 1;
     outline-offset: -3px;
   }
-  .tabs button:not(.grip):is(:hover, :focus-visible),
-  .lock:is(:hover, :focus-visible) {
+  .tabs button:not(.grip):is(:hover, :focus-visible) {
     z-index: 2;
   }
-  button:hover > .chip {
+  :global(:where(#device-screen) button:hover > .chip) {
     color: #fff;
     background: #252930;
   }
-  svg {
+  :global(:where(#device-screen) svg) {
     display: block;
     width: 15px;
     height: 15px;
@@ -841,38 +601,13 @@
     height: 16px;
     stroke-width: 2.8;
   }
-  .chip {
+  :global(:where(#device-screen) .chip) {
     display: grid;
     place-items: center;
     position: relative;
     width: 28px;
     height: 28px;
     border-radius: 8px;
-  }
-  .lock:is(.enabled, .holding) > .chip {
-    color: var(--amber);
-  }
-  .lock:is(.enabled, .holding):hover > .chip {
-    background: #f5b53d20;
-  }
-  .hold-ring {
-    position: absolute;
-    inset: -2px;
-    width: 32px;
-    height: 32px;
-    stroke: var(--amber);
-    stroke-dasharray: 100;
-    stroke-dashoffset: 100;
-    visibility: hidden;
-  }
-  .holding .hold-ring {
-    visibility: visible;
-    animation: unlock var(--unlock-time) linear forwards;
-  }
-  @keyframes unlock {
-    to {
-      stroke-dashoffset: 0;
-    }
   }
   .frame-outline {
     position: absolute;
@@ -886,107 +621,6 @@
     stroke: #414347;
     stroke-width: 1;
     filter: drop-shadow(-3px 2px 6px #0008);
-  }
-  .panel {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    flex: none;
-    min-height: calc(var(--tab-height) * 4 + 8px);
-    width: calc(var(--image-width) + 2 * var(--frame-inset));
-    padding: var(--frame-inset) var(--frame-inset) 1px;
-  }
-  .screen {
-    display: block;
-    position: relative;
-    width: var(--image-width);
-    height: calc(var(--image-width) * 2 / 3);
-    overflow: hidden;
-    border-radius: calc(var(--frame-radius) - var(--frame-inset));
-    background: #000;
-    padding: 0;
-    cursor: default;
-    touch-action: none;
-  }
-  .screen.enabled {
-    cursor: pointer;
-  }
-  .screen.enabled,
-  .screen.prompted {
-    box-shadow:
-      0 0 7px #f5b53d80,
-      0 0 14px #f5b53d38;
-  }
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    user-select: none;
-  }
-  .touch-feedback {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    animation: touch-fade 300ms ease-out forwards;
-  }
-  .touch-feedback.touching {
-    animation: none;
-  }
-  @keyframes touch-fade {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-  .touch-feedback svg {
-    width: 100%;
-    height: 100%;
-    stroke: var(--amber);
-    opacity: 0.8;
-  }
-  .touch-point {
-    position: absolute;
-    width: 18px;
-    height: 18px;
-    transform: translate(-50%, -50%);
-    border: 2px solid #fff;
-    border-radius: 50%;
-    background: #f5b53d99;
-    box-shadow: 0 0 0 1px #0009;
-  }
-  .status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    min-height: 28px;
-    margin-top: auto;
-    padding: 3px 4px;
-    color: #a9afb8;
-    font-size: 11px;
-  }
-  .status.enabled,
-  .status.holding,
-  .status.prompted {
-    color: #f5c46a;
-  }
-  .lock-pointer {
-    flex: none;
-    width: 12px;
-    height: 12px;
-    stroke-width: 1.2;
-  }
-  .failure {
-    display: grid;
-    flex: 1;
-    min-height: calc(var(--image-width) * 2 / 3 + 28px);
-    align-items: center;
-    padding: 12px;
-    color: #f5c46a;
-    font-size: 13px;
   }
   .collapsed {
     display: flex;
@@ -1013,16 +647,6 @@
   @media (max-height: 340px) {
     #device-screen {
       --tab-height: 29px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .touch-feedback {
-      animation-timing-function: step-end;
-    }
-    .holding .hold-ring {
-      animation: none;
-      stroke-dasharray: 8 4;
-      stroke-dashoffset: 0;
     }
   }
 </style>

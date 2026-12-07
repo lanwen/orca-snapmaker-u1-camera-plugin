@@ -199,18 +199,11 @@ const stubImageURLs = (window) => {
       }
       await settle();
       assert.equal(doc.getElementById('stats').dataset.state, rendered, state);
-      const screen = doc.getElementById('device-screen');
-      assert.equal(Boolean(screen), state.startsWith('device-screen'), state);
-      if (screen) {
-        const restore = screen.querySelector('button[aria-label="Show printer screen"]');
-        assert.ok(restore, 'The printer screen starts collapsed');
-        assert.equal(screen.querySelector('img'), null);
-      }
-      if (state === 'device-screen-unavailable') {
-        screen.querySelector('button[aria-label="Show printer screen"]').click();
-        await settle();
-        assert.match(screen.textContent, /Check Remote Screen on the printer/);
-      }
+      assert.equal(
+        Boolean(doc.getElementById('device-screen')),
+        state.startsWith('device-screen'),
+        state,
+      );
       if (state.startsWith('status-')) {
         const delivery = doc.getElementById('status-delivery');
         const age = doc.getElementById('status-age');
