@@ -2,10 +2,21 @@
 
 import base64
 from collections import deque
+from dataclasses import dataclass
 import threading
 import time
 
 from http_client import HttpClient
+
+
+@dataclass
+class PendingFrame:
+    frame_id: int
+    image: str
+    retry_at: float | None
+
+    def update(self):
+        return {"frame_id": self.frame_id, "image": self.image}
 
 
 class DeviceScreenMonitor:
@@ -22,7 +33,6 @@ class DeviceScreenMonitor:
         self.view_revision = 0
         self.frame_id = 0
         self.pending_frame = None
-        self.frame_retry_at = None
         self.touches = deque()
         self.touch_size = None
         self.touch_client = None
@@ -82,7 +92,7 @@ class DeviceScreenMonitor:
     def settle_frame(self, screen_view, frame_id, loaded):
         if (not self.visible or type(screen_view) is not int or screen_view != self.view_revision
                 or type(frame_id) is not int or self.pending_frame is None
-                or frame_id != self.pending_frame["frame_id"] or type(loaded) is not bool):
+                or frame_id != self.pending_frame.frame_id or type(loaded) is not bool):
             return
         self.pending_frame = None
         if not loaded:
@@ -180,65 +190,75 @@ class DeviceScreenMonitor:
     def run_frames(self):
         while True:
             with self.condition:
-                generation = self.generation
-                client = self.client
-                view_revision = self.view_revision
-                active = self.current(generation)
-                visible = active and self.visible
                 if self.closed:
                     return
-                discover = active and (not self.supported or self.failure is not None)
-                if not active or (not visible and not discover):
+                if not self.current(self.generation):
                     self.condition.wait()
                     continue
-                next_at = self.frame_retry_at if self.pending_frame is not None else self.next_at
-                if next_at is None:
+                discover = not self.supported or self.failure is not None
+                pending = self.pending_frame
+                next_at = pending.retry_at if pending else self.next_at
+                if next_at is None or (not self.visible and not discover):
                     self.condition.wait()
                     continue
                 now = time.monotonic()
-                remaining = next_at - now
-                if remaining > 0:
-                    self.condition.wait(timeout=min(remaining, max(0, self.expires - now)))
+                if next_at > now:
+                    self.condition.wait(timeout=max(0, min(next_at, self.expires) - now))
                     continue
-                if self.pending_frame is not None:
-                    self.frame_retry_at = None
-                    self.emit(self.pending_frame)
+                if pending:
+                    pending.retry_at = None
+                    self.emit(pending.update())
                     continue
-                supported = self.supported
-                snapshot = self.snapshot
-            failure = False
-            image = None
-            try:
-                if discover:
-                    supported = client.supports_device_screen()
-                updated = client.device_screen_snapshot(snapshot.etag if snapshot else None) if supported and visible else None
-                if updated is not None and (snapshot is None or updated.data != snapshot.data):
-                    image = "data:image/png;base64," + base64.b64encode(updated.data).decode()
-            except Exception:
-                failure = True
-            with self.condition:
-                if (client is not self.client or view_revision != self.view_revision
-                        or not self.current(generation)):
-                    continue
-                now = time.monotonic()
-                if failure:
-                    self.supported = supported
-                    self.screen_failed("Printer screen unavailable. Check that Remote Screen is enabled on the printer.")
-                elif not supported:
-                    if self.supported:
-                        self.emit(None)
-                    self.supported = False
-                    self.failure = None
-                    self.next_at = now + 30
-                else:
-                    self.snapshot = updated or snapshot
-                    self.supported = True
-                    self.failure = None
-                    self.next_at = now + .1
-                    if not visible:
-                        self.emit({"available": True})
-                    elif image is not None:
-                        self.frame_id += 1
-                        self.pending_frame = {"image": image, "frame_id": self.frame_id}
-                        self.frame_retry_at = now + 3
-                        self.emit(self.pending_frame)
+                client, snapshot = self.client, self.snapshot
+            if not discover or self.discover_screen(client):
+                self.fetch_frame(client, snapshot)
+
+    def frame_client_current(self, client):
+        # Printer and view changes replace the frame client.
+        return client is self.client and self.current(self.generation)
+
+    def frame_request_failed(self, client):
+        with self.condition:
+            if self.frame_client_current(client):
+                self.screen_failed("Printer screen unavailable. Check that Remote Screen is enabled on the printer.")
+
+    def discover_screen(self, client):
+        try:
+            supported = client.supports_device_screen()
+        except Exception:
+            self.frame_request_failed(client)
+            return False
+        with self.condition:
+            if not self.frame_client_current(client):
+                return False
+            previously_supported = self.supported
+            self.supported = supported
+            if supported and self.visible:
+                return True
+            self.failure = None
+            self.next_at = time.monotonic() + (.1 if supported else 30)
+            if supported:
+                self.emit({"available": True})
+            elif previously_supported:
+                self.emit(None)
+            return False
+
+    def fetch_frame(self, client, snapshot):
+        try:
+            updated = client.device_screen_snapshot(snapshot.etag if snapshot else None)
+            changed = updated is not None and (snapshot is None or updated.data != snapshot.data)
+            image = "data:image/png;base64," + base64.b64encode(updated.data).decode() if changed else None
+        except Exception:
+            self.frame_request_failed(client)
+            return
+        with self.condition:
+            if not self.frame_client_current(client):
+                return
+            now = time.monotonic()
+            self.snapshot = updated or snapshot
+            self.failure = None
+            self.next_at = now + .1
+            if image is not None:
+                self.frame_id += 1
+                self.pending_frame = PendingFrame(self.frame_id, image, now + 3)
+                self.emit(self.pending_frame.update())
