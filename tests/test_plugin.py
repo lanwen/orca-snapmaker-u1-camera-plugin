@@ -167,14 +167,13 @@ class DeviceScreenEndpoint(Endpoint):
         self.end_headers()
 
 
-@pytest.mark.parametrize(("enabled", "advertised", "available"), [
-    (False, True, True),
-    (True, None, True),
-    (True, False, True),
-    (True, True, False),
-    (True, True, True),
+@pytest.mark.parametrize(("advertised", "available"), [
+    (None, True),
+    (False, True),
+    (True, False),
+    (True, True),
 ])
-def test_optional_device_screen_uses_the_advertised_printer_service(enabled, advertised, available):
+def test_optional_device_screen_uses_the_advertised_printer_service(advertised, available):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
@@ -187,8 +186,7 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
         worker.start()
         messages = Queue()
         page = plugin.U1Page()
-        config = page.get_default_config()
-        page.get_config = lambda: json.dumps(config)
+        page.get_config = lambda: json.dumps({"host": f"http://127.0.0.1:{server.server_port}"})
         dropped_frame = None
 
         def post_message(message):
@@ -201,8 +199,6 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
 
         page.post_message = post_message
         try:
-            assert config["device_screen"] is False
-            config.update(host=f"http://127.0.0.1:{server.server_port}", device_screen=enabled)
             page.on_message({"type": "activity", "active": True, "playing": False})
             selection = messages.get(timeout=2)
             generation = selection["generation"]
@@ -211,11 +207,10 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
             while time.monotonic() < deadline:
                 message = messages.get(timeout=max(.01, deadline - time.monotonic()))
                 received.update(message)
-                if "stats" in received and (not (enabled and advertised) or "device_screen" in received):
+                if "stats" in received and (not advertised or "device_screen" in received):
                     break
-            if enabled:
-                assert server.requests.get(timeout=2) == "/server/webcams/list"
-            if not (enabled and advertised):
+            assert server.requests.get(timeout=2) == "/server/webcams/list"
+            if not advertised:
                 assert "device_screen" not in received
                 assert server.requests.empty()
                 return
@@ -329,10 +324,8 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
             assert retried["frame_id"] > reopened["frame_id"]
             touch("down", .25, .5)
             assert server.touches.get(timeout=2) == "/screen/touch?a=down&x=2&y=2"
-            config["device_screen"] = False
-            page.on_message({"type": "activity", "active": True, "playing": True,
+            page.on_message({"type": "activity", "active": False,
                              "generation": switched["generation"]})
-            assert next_target()["screen_generation"] is None
             assert server.touches.get(timeout=2) == "/screen/touch?a=up&x=2&y=2"
         finally:
             page.on_unload()
@@ -343,7 +336,7 @@ def test_optional_device_screen_uses_the_advertised_printer_service(enabled, adv
 @pytest.mark.parametrize("kind", ["device_screen_touch", "stream_mode"])
 def test_page_command_recovers_when_config_changes_before_activity(http_endpoint, kind):
     page = plugin.U1Page()
-    config = dict(page.get_default_config(), host=http_endpoint, device_screen=True)
+    config = dict(page.get_default_config(), host=http_endpoint)
     page.get_config = lambda: json.dumps(config)
     activity = {"type": "activity", "active": True, "playing": True}
     messages = []
@@ -363,7 +356,7 @@ def test_page_command_recovers_when_config_changes_before_activity(http_endpoint
         else:
             command = {"generation": selection["generation"], "mode": "webrtc"}
 
-        config["device_screen"] = False
+        config["allow_preset_connection"] = False
         page.on_message(dict(command, type=kind))
         page.on_message(dict(command, type=kind))
 
@@ -371,15 +364,15 @@ def test_page_command_recovers_when_config_changes_before_activity(http_endpoint
         recovered = messages[-1]
         assert recovered["target"] == selection["target"]
         assert recovered["generation"] > selection["generation"]
-        assert recovered["screen_generation"] is None
+        assert recovered["screen_generation"] > selection["screen_generation"]
         assert recovered["mode"] == selection["mode"]
     finally:
         page.on_unload()
 
 
-def test_stale_activity_during_config_change_does_not_skip_screen_opt_out(http_endpoint):
+def test_stale_activity_during_config_change_does_not_keep_old_screen_session(http_endpoint):
     page = plugin.U1Page()
-    config = dict(page.get_default_config(), host=http_endpoint, device_screen=True)
+    config = dict(page.get_default_config(), host=http_endpoint)
     activity = {"type": "activity", "active": True, "playing": False}
     targets = []
     change_settings = False
@@ -389,7 +382,7 @@ def test_stale_activity_during_config_change_does_not_skip_screen_opt_out(http_e
         if change_settings:
             change_settings = False
             page.on_message(dict(activity, generation=targets[-1]["generation"], playing=True))
-            config["device_screen"] = False
+            config["allow_preset_connection"] = False
         return json.dumps(config)
 
     def post_message(message):
@@ -411,7 +404,7 @@ def test_stale_activity_during_config_change_does_not_skip_screen_opt_out(http_e
         page.on_message(dict(activity, generation=playing["generation"], playing=True))
         assert len(targets) == 3
         assert targets[-1]["generation"] > playing["generation"]
-        assert targets[-1]["screen_generation"] is None
+        assert targets[-1]["screen_generation"] > playing["screen_generation"]
     finally:
         page.on_unload()
 
@@ -3183,7 +3176,7 @@ def heartbeat_page(make_page, monkeypatch):
                                   config={"allow_preset_connection": True}, targets=[])
     monkeypatch.setattr(plugin, "time", types.SimpleNamespace(monotonic=lambda: state.now))
     monkeypatch.setattr(plugin, "threading", types.SimpleNamespace(
-        Condition=threading.Condition, Thread=lambda **kwargs: Mock()))
+        Condition=threading.Condition, Lock=threading.Lock, Thread=lambda **kwargs: Mock()))
     state.page = make_page(state.values, state.config, file="/profiles/selected.json")
     state.monitor = plugin.Monitor(state.targets.append)
     state.page.monitor = state.monitor

@@ -220,7 +220,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--printer", required=True, help="Printer address or URL")
-    parser.add_argument("--device-screen", action="store_true", help="Enable the extended firmware screen")
     parser.add_argument("--port", type=int, default=8765, help="Local port (default: 8765)")
     args = parser.parse_args()
     plugin = load_plugin()
@@ -228,7 +227,7 @@ def main():
         address = plugin.printer_url(args.printer)
     except plugin.ConnectionSettingsError as error:
         parser.error(str(error))
-    config = {"host": address, "device_screen": args.device_screen}
+    config = {"host": address}
     with PreviewServer(args.port, plugin, config) as server:
         print(f"Live printer preview: http://{server.authority}/", flush=True)
         try:

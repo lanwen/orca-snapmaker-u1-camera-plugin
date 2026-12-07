@@ -61,7 +61,7 @@ def screen_page():
         page = plugin.U1Page()
         messages = Queue()
         page.get_config = lambda: json.dumps(dict(
-            page.get_default_config(), host=f"http://127.0.0.1:{server.server_port}", device_screen=True,
+            page.get_default_config(), host=f"http://127.0.0.1:{server.server_port}",
         ))
         page.post_message = messages.put
         try:

@@ -393,8 +393,7 @@ class Monitor:
         self.thread = threading.Thread(target=self.run, name="U1 camera", daemon=True)
         self.thread.start()
 
-    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False,
-                *, screen_enabled=False):
+    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False):
         if self.closed:
             return self.generation
         target_changed = (invalidate or target != self.target
@@ -408,8 +407,6 @@ class Monitor:
             self.stream = StreamPhase.DISCOVER_VIDEO if mode == "webrtc" else StreamPhase.SNAPSHOTS
         if target_changed:
             self.light = None
-            if self.device_screen:
-                self.device_screen.select(None)
         self.target = target
         if type(playing) is bool:
             self.playing = playing
@@ -418,11 +415,8 @@ class Monitor:
         self.expires = time.monotonic() + 3.5 if target else 0
         if type(enabled) is bool and target:
             self.light = enabled
-        screen_changed = False
-        if screen_enabled:
-            if self.device_screen is None:
-                self.device_screen = DeviceScreenMonitor(self.condition, self.publish)
-            screen_changed = self.device_screen.select(target, self.expires)
+        screen = self.device_screen
+        screen_changed = screen is not None and screen.select(target, self.expires)
         # Announce the generation before the worker can publish a frame for it.
         if target and (target_changed or playback_changed or switch or screen_changed):
             message = {"type": "target", "target": target[0], "generation": self.generation}
@@ -430,8 +424,7 @@ class Monitor:
                 message["mode"] = "webrtc" if self.stream is StreamPhase.DISCOVER_VIDEO else "snapshots"
             if switch:
                 message["stream_switch"] = True
-            if self.device_screen:
-                screen = self.device_screen
+            if screen is not None:
                 message["screen_generation"] = screen.generation if screen.target else None
             self.publish(message)
         self.condition.notify_all()
@@ -473,8 +466,7 @@ class Monitor:
                                 token.kind if token else "activity", False, 0)
 
     def apply(self, token, target, enabled=None, playing=None, mode=None, *,
-              screen_enabled=False, screen_generation=None, screen_view=None, screen_visible=None,
-              screen_frame=None):
+              screen_generation=None, screen_view=None, screen_visible=None, screen_frame=None):
         with self.condition:
             if not self._matches(token):
                 return False
@@ -485,9 +477,11 @@ class Monitor:
             else:
                 if token.incoming is None and self.target is not None:
                     self._update(None)  # A fresh page needs its own target handshake.
-                self._update(target, enabled, playing, mode=mode, screen_enabled=screen_enabled)
+                if token.kind == "activity" and self.device_screen is None:
+                    self.device_screen = DeviceScreenMonitor(self.condition, self.publish)
+                self._update(target, enabled, playing, mode=mode)
                 screen = self.device_screen
-                if screen_enabled and type(screen_generation) is int and screen.current(screen_generation):
+                if screen is not None and type(screen_generation) is int and screen.current(screen_generation):
                     screen.set_visible(screen_visible, screen_view)
                     if isinstance(screen_frame, dict):
                         screen.settle_frame(screen_view, screen_frame.get("frame_id"), screen_frame.get("loaded"))
@@ -757,7 +751,7 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         return str(path)
 
     def get_default_config(self):
-        return {"host": "", "allow_preset_connection": None, "device_screen": False}
+        return {"host": "", "allow_preset_connection": None}
 
     def get_ui(self):
         log_diagnostic("Orca requested camera HTML")
@@ -844,8 +838,7 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
                 self.post_message({"type": "selection_changed"})
             return
         if token.kind in DEVICE_SCREEN_COMMANDS:
-            if config.get("device_screen") is True:
-                monitor.apply_device_screen_command(token, connection.target, data)
+            monitor.apply_device_screen_command(token, connection.target, data)
         else:
             value = data.get("sdp") if token.kind == "video_answer" else data.get("mode")
             monitor.apply_stream_command(token, connection.target, value)
@@ -974,8 +967,8 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             enabled = data.get("enabled") if kind == "light" else None
             playing = data.get("playing") if kind == "activity" else None
             mode = data.get("mode") if playing is True else None
-            if kind == "activity" and connection.config.get("device_screen") is True:
-                monitor.apply(token, connection.target, enabled, playing, mode, screen_enabled=True,
+            if kind == "activity" and "screen_generation" in data:
+                monitor.apply(token, connection.target, enabled, playing, mode,
                               screen_generation=data.get("screen_generation"), screen_view=data.get("screen_view"),
                               screen_visible=data.get("screen_visible"), screen_frame=data.get("screen_frame"))
             else:

@@ -75,12 +75,12 @@ To use the full camera tab against a real printer in a browser, build the plugin
 
 ```sh
 mise run build
-mise run preview:live -- --printer YOUR_PRINTER_IP --device-screen
+mise run preview:live -- --printer YOUR_PRINTER_IP
 ```
 
 Open the loopback URL printed by the command.
 The preview uses the built Orca page and sends controls to the specified printer.
-Omit `--device-screen` to hide the screen.
+The screen control appears when the printer advertises Remote Screen Access.
 
 See [release automation](releases.md) for versioning and publishing.
 

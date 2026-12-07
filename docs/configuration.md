@@ -41,8 +41,7 @@ See [connection discovery](reference.md#connection-discovery) for the API limita
 
 The printer screen requires Snapmaker U1 Extended Firmware.
 In the firmware settings, turn on **Web → Remote Screen Access**.
-Set `"device_screen": true` in the plugin's Config to show the display.
-The display is hidden by default. Set `"device_screen": false` to hide it again.
+Orca shows the screen control automatically when the printer reports that Remote Screen Access is enabled.
 
 The screen starts collapsed beside Light when there is room. Click the **Printer screen** pill to open it in place.
 The plugin fetches screen frames only while it is open.
