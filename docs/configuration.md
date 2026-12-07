@@ -48,7 +48,8 @@ The screen starts collapsed beside Light when there is room. Click the **Printer
 The plugin fetches screen frames only while it is open.
 Drag the top-left grip to move the screen.
 Use the focus button to enlarge it, or minimize it to a single line and click that line to restore it.
-Hold the lock button for 600 ms to enable taps and swipes. Click the lock again to disable touch.
+Hold the lock button to enable taps and swipes.
+Click the lock again to disable touch.
 
 ## Camera diagnostics
 
