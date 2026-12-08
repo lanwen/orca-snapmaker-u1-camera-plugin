@@ -131,35 +131,31 @@ class TestHeartbeat:
         state.activity()
         assert state.monitor.target == ("http://manual.local", "")
 
-    def test_manual_config_change_during_consent_stops_old_session_before_prompt(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.config.clear()
+    def test_manual_config_change_during_consent_stops_old_session_before_prompt(self, connected):
+        connected.config.clear()
         preset = orca.host.preset_bundle().current_printer_preset()
         preset.config_value.reset_mock()
         def confirm(*args, **kwargs):
-            assert state.monitor.target is None
-            state.config["host"] = "manual.local"
+            assert connected.monitor.target is None
+            connected.config["host"] = "manual.local"
             return "yes"
         orca.host.ui.message.side_effect = confirm
-        state.activity()
-        assert state.monitor.target is None
+        connected.activity()
+        assert connected.monitor.target is None
         assert not any(call.args[0] in ("print_host", "printhost_apikey")
                        for call in preset.config_value.call_args_list)
-        state.activity()
-        assert state.monitor.target == ("http://manual.local", "")
+        connected.activity()
+        assert connected.monitor.target == ("http://manual.local", "")
 
-    def test_config_change_invalidates_before_resolution_and_keeps_manual_host_keyless(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        previous = state.monitor.generation
-        state.config["host"] = "manual.local"
-        state.activity()
-        assert state.monitor.target == ("http://manual.local", "")
-        assert state.monitor.generation > previous
-        assert len(state.targets) == 2
-        assert state.saved.call_count == 1
-        state.saved.assert_called_once()
+    def test_config_change_invalidates_before_resolution_and_keeps_manual_host_keyless(self, connected):
+        previous = connected.monitor.generation
+        connected.config["host"] = "manual.local"
+        connected.activity()
+        assert connected.monitor.target == ("http://manual.local", "")
+        assert connected.monitor.generation > previous
+        assert len(connected.targets) == 2
+        assert connected.saved.call_count == 1
+        connected.saved.assert_called_once()
 
     @pytest.mark.parametrize("field,value", [
         pytest.param("print_host", "changed.local", id="address"),
@@ -181,159 +177,135 @@ class TestHeartbeat:
         assert state.monitor.generation > previous
         assert len(state.targets) == 2
 
-    def test_saved_connection_changes_refresh_without_a_selection_event(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.saved.return_value = ("changed.local", "changed-key")
-        state.now += 2
-        state.activity()
-        assert state.monitor.target == ("http://changed.local", "changed-key")
-        assert len(state.targets) == 2
+    def test_saved_connection_changes_refresh_without_a_selection_event(self, connected):
+        connected.saved.return_value = ("changed.local", "changed-key")
+        connected.now += 2
+        connected.activity()
+        assert connected.monitor.target == ("http://changed.local", "changed-key")
+        assert len(connected.targets) == 2
 
     @pytest.mark.parametrize("allowed", [False, None])
-    def test_permission_revocation_blocks_reads_and_old_frame_renewals(self, heartbeat_page, allowed):
-        state = heartbeat_page
-        state.activity(playing=True)
-        generation = state.monitor.generation
-        state.config["allow_preset_connection"] = allowed
-        state.activity()
-        assert state.monitor.target is None
-        calls = state.saved.call_count
-        expires = state.monitor.expires
-        state.page.on_message({"type": "frame", "generation": generation})
-        assert state.monitor.expires == expires
-        assert state.saved.call_count == calls == 1
-        assert state.page.post_message.call_args.args[0]["error"]
+    def test_permission_revocation_blocks_reads_and_old_frame_renewals(self, playing_page, allowed):
+        generation = playing_page.monitor.generation
+        playing_page.config["allow_preset_connection"] = allowed
+        playing_page.activity()
+        assert playing_page.monitor.target is None
+        calls = playing_page.saved.call_count
+        expires = playing_page.monitor.expires
+        playing_page.page.on_message({"type": "frame", "generation": generation})
+        assert playing_page.monitor.expires == expires
+        assert playing_page.saved.call_count == calls == 1
+        assert playing_page.page.post_message.call_args.args[0]["error"]
 
-    def test_restored_permission_recovers_with_a_fresh_page_handshake(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        old_generation = state.monitor.generation
-        state.config["allow_preset_connection"] = False
-        state.activity()
-        assert state.monitor.target is None
-        state.config["allow_preset_connection"] = True
-        state.page.on_message({"type": "activity", "active": True, "playing": False})
-        assert state.monitor.target == ("http://printer.local", "initial-key")
-        assert state.monitor.generation > old_generation
-        expires = state.monitor.expires
-        state.page.on_message({"type": "activity", "active": True, "playing": True,
+    def test_restored_permission_recovers_with_a_fresh_page_handshake(self, connected):
+        old_generation = connected.monitor.generation
+        connected.config["allow_preset_connection"] = False
+        connected.activity()
+        assert connected.monitor.target is None
+        connected.config["allow_preset_connection"] = True
+        connected.page.on_message({"type": "activity", "active": True, "playing": False})
+        assert connected.monitor.target == ("http://printer.local", "initial-key")
+        assert connected.monitor.generation > old_generation
+        expires = connected.monitor.expires
+        connected.page.on_message({"type": "activity", "active": True, "playing": True,
                                "generation": old_generation})
-        assert state.monitor.expires == expires
-        assert not state.monitor.playing
+        assert connected.monitor.expires == expires
+        assert not connected.monitor.playing
 
-    def test_frames_refresh_permissions_even_without_activity_ticks(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity(playing=True)
-        generation = state.monitor.generation
-        state.config["allow_preset_connection"] = False
-        state.now += 2.01
-        state.page.on_message({"type": "frame", "generation": generation})
-        assert state.monitor.target is None
-        assert state.saved.call_count == 1
+    def test_frames_refresh_permissions_even_without_activity_ticks(self, playing_page):
+        generation = playing_page.monitor.generation
+        playing_page.config["allow_preset_connection"] = False
+        playing_page.now += 2.01
+        playing_page.page.on_message({"type": "frame", "generation": generation})
+        assert playing_page.monitor.target is None
+        assert playing_page.saved.call_count == 1
 
-    def test_expired_frame_cannot_reactivate_a_session(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity(playing=True)
-        generation = state.monitor.generation
-        state.now += 3.5
-        expires = state.monitor.expires
-        state.page.on_message({"type": "frame", "generation": generation})
-        assert state.monitor.expires == expires
-        assert not state.monitor.current(generation)
-        state.activity()
-        assert state.monitor.current(state.monitor.generation)
-        assert state.monitor.generation > generation
-        assert len(state.targets) == 2
+    def test_expired_frame_cannot_reactivate_a_session(self, playing_page):
+        generation = playing_page.monitor.generation
+        playing_page.now += 3.5
+        expires = playing_page.monitor.expires
+        playing_page.page.on_message({"type": "frame", "generation": generation})
+        assert playing_page.monitor.expires == expires
+        assert not playing_page.monitor.current(generation)
+        playing_page.activity()
+        assert playing_page.monitor.current(playing_page.monitor.generation)
+        assert playing_page.monitor.generation > generation
+        assert len(playing_page.targets) == 2
 
-    def test_stale_activity_and_light_cannot_renew_or_command_a_new_generation(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        generation = state.monitor.generation
-        state.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
-        expires = state.monitor.expires
+    def test_stale_activity_and_light_cannot_renew_or_command_a_new_generation(self, connected):
+        generation = connected.monitor.generation
+        connected.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
+        expires = connected.monitor.expires
         for message in [{"type": "activity", "active": True, "playing": True},
                         {"type": "activity", "active": False},
                         {"type": "light", "enabled": True}]:
-            state.page.on_message(dict(message, generation=generation))
-        assert state.monitor.target is None
-        assert state.monitor.expires == expires
-        assert state.monitor.light is None
-        assert state.resolve.call_count == 1
+            connected.page.on_message(dict(message, generation=generation))
+        assert connected.monitor.target is None
+        assert connected.monitor.expires == expires
+        assert connected.monitor.light is None
+        assert connected.resolve.call_count == 1
 
     @pytest.mark.parametrize("event", ["DeviceSelected", "PresetSelected", "PresetSaved"])
-    def test_supported_events_invalidate_and_resolve_on_the_next_ui_callback(self, heartbeat_page, event):
-        state = heartbeat_page
-        state.activity()
-        state.saved.return_value = ("selected.local", "selected-key")
-        state.page.on_lifecycle_event(getattr(orca.LifecycleEvent, event), types.SimpleNamespace(msg="printer"))
-        assert state.monitor.target is None
-        state.page.on_message({"type": "activity", "active": True, "playing": False})
-        assert state.monitor.target == ("http://selected.local", "selected-key")
-        assert state.saved.call_count == 2
+    def test_supported_events_invalidate_and_resolve_on_the_next_ui_callback(self, connected, event):
+        connected.saved.return_value = ("selected.local", "selected-key")
+        connected.page.on_lifecycle_event(getattr(orca.LifecycleEvent, event), types.SimpleNamespace(msg="printer"))
+        assert connected.monitor.target is None
+        connected.page.on_message({"type": "activity", "active": True, "playing": False})
+        assert connected.monitor.target == ("http://selected.local", "selected-key")
+        assert connected.saved.call_count == 2
 
-    def test_hide_show_reload_and_playback_transitions_reannounce_before_work(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        first = state.monitor.generation
-        state.activity(playing=True)
-        assert state.monitor.generation > first
-        assert len(state.targets) == 2
-        state.page.on_message({"type": "activity", "active": False, "generation": state.monitor.generation})
-        assert state.monitor.target is None
-        state.page.on_message({"type": "activity", "active": True, "playing": False})
-        assert len(state.targets) == 3
-        state.page.get_ui()
-        assert state.monitor.target is None
-        state.page.on_message({"type": "activity", "active": True, "playing": False})
-        assert len(state.targets) == 4
-        state.page.on_unload()
-        assert state.page.monitor is None
+    def test_hide_show_reload_and_playback_transitions_reannounce_before_work(self, connected):
+        first = connected.monitor.generation
+        connected.activity(playing=True)
+        assert connected.monitor.generation > first
+        assert len(connected.targets) == 2
+        connected.page.on_message({"type": "activity", "active": False, "generation": connected.monitor.generation})
+        assert connected.monitor.target is None
+        connected.page.on_message({"type": "activity", "active": True, "playing": False})
+        assert len(connected.targets) == 3
+        connected.page.get_ui()
+        assert connected.monitor.target is None
+        connected.page.on_message({"type": "activity", "active": True, "playing": False})
+        assert len(connected.targets) == 4
+        connected.page.on_unload()
+        assert connected.page.monitor is None
 
-    def test_light_command_uses_validated_session_without_resolution_or_announcement(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.page.on_message({"type": "light", "enabled": True, "generation": state.monitor.generation})
-        assert state.monitor.light is True
-        assert state.resolve.call_count == 1
-        assert len(state.targets) == 1
+    def test_light_command_uses_validated_session_without_resolution_or_announcement(self, connected):
+        connected.page.on_message({"type": "light", "enabled": True, "generation": connected.monitor.generation})
+        assert connected.monitor.light is True
+        assert connected.resolve.call_count == 1
+        assert len(connected.targets) == 1
 
-    def test_unchanged_direct_update_does_not_repeat_the_target_announcement(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.monitor.update(state.monitor.target, playing=False)
-        assert len(state.targets) == 1
+    def test_unchanged_direct_update_does_not_repeat_the_target_announcement(self, connected):
+        connected.monitor.update(connected.monitor.target, playing=False)
+        assert len(connected.targets) == 1
 
-    def test_stream_switch_restarts_playback_and_rejects_old_page_messages(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.activity(playing=True)
-        generation = state.monitor.generation
+    def test_stream_switch_restarts_playback_and_rejects_old_page_messages(self, connected):
+        connected.activity(playing=True)
+        generation = connected.monitor.generation
         switch = {"type": "stream_mode"}
-        state.page.on_message(dict(switch, generation=generation, mode="webrtc"))
-        assert state.targets[-1]["stream_switch"] is True
-        assert state.targets[-1]["mode"] == "webrtc"
-        assert state.monitor.generation > generation
-        state.page.on_message(dict(switch, generation=generation, mode="snapshots"))
-        assert state.targets[-1]["mode"] == "webrtc"
-        state.page.on_message(dict(switch, generation=state.monitor.generation, mode="snapshots"))
-        assert state.targets[-1]["mode"] == "snapshots"
+        connected.page.on_message(dict(switch, generation=generation, mode="webrtc"))
+        assert connected.targets[-1]["stream_switch"] is True
+        assert connected.targets[-1]["mode"] == "webrtc"
+        assert connected.monitor.generation > generation
+        connected.page.on_message(dict(switch, generation=generation, mode="snapshots"))
+        assert connected.targets[-1]["mode"] == "webrtc"
+        connected.page.on_message(dict(switch, generation=connected.monitor.generation, mode="snapshots"))
+        assert connected.targets[-1]["mode"] == "snapshots"
 
     @pytest.mark.parametrize("kind", ["activity", "light"])
-    def test_selection_at_atomic_application_boundary_cannot_restore_or_command_the_old_target(self, heartbeat_page, kind):
-        state = heartbeat_page
-        state.activity()
-        generation = state.monitor.generation
-        apply = state.monitor.apply
+    def test_selection_at_atomic_application_boundary_cannot_restore_or_command_the_old_target(self, connected, kind):
+        generation = connected.monitor.generation
+        apply = connected.monitor.apply
         def apply_after_selection(*args):
-            state.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
+            connected.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
             return apply(*args)
-        state.monitor.apply = apply_after_selection
-        state.page.on_message({"type": kind, "generation": generation, "active": True,
+        connected.monitor.apply = apply_after_selection
+        connected.page.on_message({"type": kind, "generation": generation, "active": True,
                                "playing": False, "enabled": True})
-        assert state.monitor.target is None
-        assert state.monitor.light is None
-        assert len(state.targets) == 1
+        assert connected.monitor.target is None
+        assert connected.monitor.light is None
+        assert len(connected.targets) == 1
 
     def test_selection_at_initial_application_boundary_cannot_restore_the_old_target(self, heartbeat_page):
         state = heartbeat_page
@@ -384,34 +356,30 @@ class TestHeartbeat:
 
 
     @pytest.mark.parametrize("kind", ["activity", "frame", "light"])
-    def test_lease_expiring_during_discovery_cannot_be_applied(self, heartbeat_page, kind):
-        state = heartbeat_page
-        state.activity(playing=True)
-        generation, expires = state.monitor.generation, state.monitor.expires
-        state.now += 2
+    def test_lease_expiring_during_discovery_cannot_be_applied(self, playing_page, kind):
+        generation, expires = playing_page.monitor.generation, playing_page.monitor.expires
+        playing_page.now += 2
         def resolve(config):
-            target = plugin.U1Page.selected_target(state.page, config)
-            state.now = expires
+            target = plugin.U1Page.selected_target(playing_page.page, config)
+            playing_page.now = expires
             return target
-        state.resolve.side_effect = resolve
-        state.page.on_message({"type": kind, "generation": generation, "active": True,
+        playing_page.resolve.side_effect = resolve
+        playing_page.page.on_message({"type": kind, "generation": generation, "active": True,
                                "playing": False, "enabled": True})
-        assert state.monitor.expires == expires
-        assert state.monitor.generation == generation
-        assert state.monitor.light is None
-        assert not state.monitor.current(generation)
-        assert len(state.targets) == 1
+        assert playing_page.monitor.expires == expires
+        assert playing_page.monitor.generation == generation
+        assert playing_page.monitor.light is None
+        assert not playing_page.monitor.current(generation)
+        assert len(playing_page.targets) == 1
 
-    def test_expired_light_is_rejected_before_host_discovery(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.now = state.monitor.expires
-        config = Mock(wraps=state.page.get_config)
-        state.page.get_config = config
-        state.page.on_message({"type": "light", "generation": state.monitor.generation, "enabled": True})
+    def test_expired_light_is_rejected_before_host_discovery(self, connected):
+        connected.now = connected.monitor.expires
+        config = Mock(wraps=connected.page.get_config)
+        connected.page.get_config = config
+        connected.page.on_message({"type": "light", "generation": connected.monitor.generation, "enabled": True})
         config.assert_not_called()
-        assert state.resolve.call_count == 1
-        assert state.monitor.light is None
+        assert connected.resolve.call_count == 1
+        assert connected.monitor.light is None
 
     @pytest.mark.parametrize("initial", [False, True])
     @pytest.mark.parametrize("failure", [False, True])
@@ -445,18 +413,16 @@ class TestHeartbeat:
         finally:
             replacement.close()
 
-    def test_unload_during_discovery_does_not_create_a_new_worker(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        state.now += 2
+    def test_unload_during_discovery_does_not_create_a_new_worker(self, connected):
+        connected.now += 2
         def resolve(config):
-            state.page.on_unload()
+            connected.page.on_unload()
             return ("http://obsolete.local", "obsolete-key")
-        state.resolve.side_effect = resolve
-        state.activity()
-        assert state.page.monitor is None
-        assert state.monitor.closed
-        assert len(state.targets) == 1
+        connected.resolve.side_effect = resolve
+        connected.activity()
+        assert connected.page.monitor is None
+        assert connected.monitor.closed
+        assert len(connected.targets) == 1
 
     def test_initial_absence_creates_only_its_own_validated_worker(self, heartbeat_page):
         state = heartbeat_page
@@ -480,27 +446,23 @@ class TestHeartbeat:
         assert monitor.target is None
         assert not heartbeat_page.targets
 
-    def test_token_cannot_outlive_its_captured_lease_even_after_another_renewal(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        token = state.monitor.session("light", state.monitor.generation)
-        state.now += 2
-        assert state.monitor.renew(state.monitor.target, state.monitor.generation)
-        renewed = state.monitor.expires
-        state.now += 2
-        assert state.monitor.current(state.monitor.generation)
-        assert not state.monitor.apply(token, state.monitor.target, enabled=True)
-        assert state.monitor.light is None
-        assert state.monitor.expires == renewed
+    def test_token_cannot_outlive_its_captured_lease_even_after_another_renewal(self, connected):
+        token = connected.monitor.session("light", connected.monitor.generation)
+        connected.now += 2
+        assert connected.monitor.renew(connected.monitor.target, connected.monitor.generation)
+        renewed = connected.monitor.expires
+        connected.now += 2
+        assert connected.monitor.current(connected.monitor.generation)
+        assert not connected.monitor.apply(token, connected.monitor.target, enabled=True)
+        assert connected.monitor.light is None
+        assert connected.monitor.expires == renewed
 
-    def test_equal_generation_does_not_make_a_token_belong_to_another_worker(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        token = state.monitor.session("light", state.monitor.generation)
+    def test_equal_generation_does_not_make_a_token_belong_to_another_worker(self, connected):
+        token = connected.monitor.session("light", connected.monitor.generation)
         replacement = plugin.Monitor(lambda data: None)
         try:
-            replacement.update(state.monitor.target)
-            assert replacement.generation == state.monitor.generation
+            replacement.update(connected.monitor.target)
+            assert replacement.generation == connected.monitor.generation
             assert not replacement.apply(token, replacement.target, enabled=True)
             assert replacement.light is None
         finally:
@@ -525,18 +487,16 @@ class TestHeartbeat:
         state.activity()
         assert state.monitor.target == ("http://printer.local", "initial-key")
 
-    def test_reentrant_config_read_cannot_reuse_the_previous_connection(self, heartbeat_page):
-        state = heartbeat_page
-        state.activity()
-        config = state.page.get_config
+    def test_reentrant_config_read_cannot_reuse_the_previous_connection(self, connected):
+        config = connected.page.get_config
         def read():
-            state.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
+            connected.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
             return config()
-        state.page.get_config = read
-        state.activity()
-        assert state.monitor.target is None
-        assert state.resolve.call_count == 1
-        assert len(state.targets) == 1
+        connected.page.get_config = read
+        connected.activity()
+        assert connected.monitor.target is None
+        assert connected.resolve.call_count == 1
+        assert len(connected.targets) == 1
 
 
 @pytest.fixture
@@ -561,3 +521,15 @@ def heartbeat_page(make_page, monkeypatch):
     state.activity = activity
     yield state
     state.monitor.close()
+
+
+@pytest.fixture
+def connected(heartbeat_page):
+    heartbeat_page.activity()
+    return heartbeat_page
+
+
+@pytest.fixture
+def playing_page(heartbeat_page):
+    heartbeat_page.activity(playing=True)
+    return heartbeat_page

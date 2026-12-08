@@ -9,7 +9,8 @@ from .support import eventually, plugin
 
 
 class TestMonitorLifecycle:
-    @pytest.mark.parametrize('operation,unload', [(operation, unload) for operation in ('status', 'start_monitor', 'snapshot') for unload in (False, True)], ids=['status-target-change', 'status-unload', 'start_monitor-target-change', 'start_monitor-unload', 'snapshot-target-change', 'snapshot-unload'])
+    @pytest.mark.parametrize("unload", [False, True], ids=["target-change", "unload"])
+    @pytest.mark.parametrize("operation", ["status", "start_monitor", "snapshot"])
     def test_target_change_and_unload_interrupt_active_http(self, operation, unload):
         local, peer = socket.socketpair()
         entered = threading.Event()

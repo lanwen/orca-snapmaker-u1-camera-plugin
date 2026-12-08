@@ -87,20 +87,27 @@ class TestPrinterStatus:
         assert result['light']
         assert result['stats']['progress'] is None
 
-    def test_cavity_temperature_uses_the_current_sensor_reading(self, http_endpoint, monkeypatch):
-        printer = plugin.Printer(http_endpoint)
+    @pytest.mark.parametrize("reading,expected", [
+        pytest.param({"temperature": 31.6}, 31.6, id="positive"),
+        pytest.param({"temperature": -2.5}, -2.5, id="negative"),
+        pytest.param({"temperature": True}, None, id="boolean"),
+        pytest.param({"temperature": "31.6"}, None, id="string"),
+        pytest.param({"temperature": None}, None, id="null"),
+        pytest.param(None, None, id="sensor-absent"),
+    ])
+    def test_cavity_temperature_uses_the_current_sensor_reading(self, http_endpoint, monkeypatch, reading, expected):
         sensor = "temperature_sensor cavity"
         status = {"print_stats": {"state": "standby"}, "heater_bed": {"temperature": 24}}
-        for reading, expected in [({"temperature": 31.6}, 31.6), ({"temperature": -2.5}, -2.5),
-                                  ({"temperature": True}, None), ({"temperature": "31.6"}, None),
-                                  ({"temperature": None}, None), ({}, None)]:
-            monkeypatch.setattr(Endpoint, "status_body", json.dumps({
-                "result": {"status": {**status, **({sensor: reading} if reading else {})}},
-            }).encode())
-            stats = printer.status()["stats"]
-            assert "temperature_sensor%20cavity=temperature" in Endpoint.requests[-1][0].split("?")[1].split("&")
-            assert stats["cavity_temperature"] == expected
-            assert stats["bed"] == status["heater_bed"]
+        if reading is not None:
+            status[sensor] = reading
+        response = json.dumps({"result": {"status": status}}).encode()
+        monkeypatch.setattr(Endpoint, "status_body", response)
+
+        stats = plugin.Printer(http_endpoint).status()["stats"]
+
+        assert "temperature_sensor%20cavity=temperature" in Endpoint.requests[-1][0].split("?")[1].split("&")
+        assert stats["cavity_temperature"] == expected
+        assert stats["bed"] == status["heater_bed"]
 
 
 class TestStatusIsolation:

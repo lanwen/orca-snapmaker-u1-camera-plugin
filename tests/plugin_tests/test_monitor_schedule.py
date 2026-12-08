@@ -278,36 +278,29 @@ class TestWorkerSchedule:
         client.close.assert_called_once()
 
 
-class TestWorkerPolling:
-    def advance(self, state, seconds):
-        end = state.now + seconds
-        while state.now < end:
-            state.now = min(state.now + 1, end)
-            assert state.monitor.renew(state.monitor.target, state.monitor.generation,
-                                       playing=state.monitor.playing)
+def advance_while_renewing(state, seconds):
+    end = state.now + seconds
+    while state.now < end:
+        state.now = min(state.now + 1, end)
+        assert state.monitor.renew(state.monitor.target, state.monitor.generation,
+                                   playing=state.monitor.playing)
 
-    def test_short_status_durations_do_not_accumulate_phase_drift(self, scheduled_worker):
+
+class TestWorkerPolling:
+    def test_short_status_durations_do_not_accumulate_phase_drift(self, scheduled_worker, run_status_polls):
         state = scheduled_worker
         starts, durations = [], [.25, .5, .75, .1]
         def status():
             starts.append(state.now)
-            self.advance(state, durations[len(starts) - 1])
+            advance_while_renewing(state, durations[len(starts) - 1])
             return {}
-        def wait(timeout):
-            state.waits.append(timeout)
-            if len(starts) == len(durations):
-                state.monitor.closed = True
-            else:
-                self.advance(state, timeout)
         state.client.status.side_effect = status
-        state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
-        state.monitor.run()
+        run_status_polls(len(durations))
         assert starts == [100, 103, 106, 109]
         assert state.waits == pytest.approx([2.75, 2.5, 2.25, 2.9])
         state.client.snapshot.assert_not_called()
 
-    def test_long_status_skips_missed_ticks_without_a_catchup_burst(self, scheduled_worker):
+    def test_long_status_skips_missed_ticks_without_a_catchup_burst(self, scheduled_worker, run_status_polls):
         state = scheduled_worker
         starts, ends = [], []
         running = False
@@ -316,32 +309,24 @@ class TestWorkerPolling:
             assert not running
             running = True
             starts.append(state.now)
-            self.advance(state, 7 if len(starts) == 1 else .25)
+            advance_while_renewing(state, 7 if len(starts) == 1 else .25)
             ends.append(state.now)
             running = False
             return {}
-        def wait(timeout):
-            state.waits.append(timeout)
-            if len(starts) == 2:
-                state.monitor.closed = True
-            else:
-                self.advance(state, timeout)
         state.client.status.side_effect = status
-        state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
-        state.monitor.run()
+        run_status_polls(2)
         assert starts == [100, 107]
         assert ends == [107, 107.25]
         assert state.waits == [1.75]
 
     @pytest.mark.parametrize("duration", [1, 7], ids=["short", "missed-ticks"])
     @pytest.mark.parametrize("fails", [False, True], ids=["metadata-success", "metadata-failure"])
-    def test_metadata_cannot_hide_live_status_or_accumulate_poll_drift(self, scheduled_worker, duration, fails):
+    def test_metadata_cannot_hide_live_status_or_accumulate_poll_drift(self, scheduled_worker, run_status_polls, duration, fails):
         state = scheduled_worker
         starts, events = [], []
         def status():
             starts.append(state.now)
-            self.advance(state, .25)
+            advance_while_renewing(state, .25)
             return {"stats": {"state": "standby"}}
         def publish(data):
             state.messages.append(data)
@@ -350,21 +335,13 @@ class TestWorkerPolling:
         def metadata():
             events.append("metadata")
             if state.client.refresh_metadata.call_count == 1:
-                self.advance(state, duration)
+                advance_while_renewing(state, duration)
                 if fails:
                     raise RuntimeError("metadata unavailable")
-        def wait(timeout):
-            state.waits.append(timeout)
-            if len(starts) == 2:
-                state.monitor.closed = True
-            else:
-                self.advance(state, timeout)
         state.monitor.publish = publish
         state.client.status.side_effect = status
         state.client.refresh_metadata.side_effect = metadata
-        state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
-        state.monitor.run()
+        run_status_polls(2)
         assert starts == [100, 103 if duration == 1 else 107.25]
         assert state.waits == ([1.75, 2.75] if duration == 1 else [1.5])
         assert events == ["live-status", "metadata", "live-status", "metadata"]
@@ -377,10 +354,10 @@ class TestWorkerPolling:
         starts = []
         def status():
             starts.append(state.now)
-            self.advance(state, .25)
+            advance_while_renewing(state, .25)
             return {}
         def camera():
-            self.advance(state, 7)
+            advance_while_renewing(state, 7)
             return {"image": "frame"}
         state.client.status.side_effect = status
         getattr(state.client, operation).side_effect = camera
@@ -391,23 +368,15 @@ class TestWorkerPolling:
         state.client.start_monitor.assert_called_once()
         state.client.snapshot.assert_called_once()
 
-    def test_status_errors_advance_the_same_phase_without_metadata_or_overlap(self, scheduled_worker):
+    def test_status_errors_advance_the_same_phase_without_metadata_or_overlap(self, scheduled_worker, run_status_polls):
         state = scheduled_worker
         starts = []
         def status():
             starts.append(state.now)
-            self.advance(state, .75)
+            advance_while_renewing(state, .75)
             raise TimeoutError("request expired")
-        def wait(timeout):
-            state.waits.append(timeout)
-            if len(starts) == 3:
-                state.monitor.closed = True
-            else:
-                self.advance(state, timeout)
         state.client.status.side_effect = status
-        state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
-        state.monitor.run()
+        run_status_polls(3)
         assert starts == [100, 103, 106]
         assert state.waits == [2.25] * 3
         assert [message["status_error"] for message in state.messages if "status_error" in message] == ["timeout"] * 3
@@ -418,19 +387,19 @@ class TestWorkerPolling:
         starts = []
         def status():
             starts.append(state.now)
-            self.advance(state, .5)
+            advance_while_renewing(state, .5)
             return {}
         def wait(timeout):
             state.waits.append(timeout)
             if len(starts) == 1:
-                self.advance(state, 1)
+                advance_while_renewing(state, 1)
                 assert state.monitor.renew(("printer", ""), state.monitor.generation, True, playing=False)
             elif len(starts) == 2:
-                self.advance(state, timeout)
+                advance_while_renewing(state, timeout)
             else:
                 state.monitor.closed = True
         state.client.status.side_effect = status
-        state.client.set_light.side_effect = lambda enabled: self.advance(state, .25)
+        state.client.set_light.side_effect = lambda enabled: advance_while_renewing(state, .25)
         state.monitor.condition.wait = wait
         state.monitor.update(("printer", ""), playing=False)
         state.monitor.run()
@@ -445,12 +414,12 @@ class TestWorkerPolling:
         starts = []
         def status():
             starts.append(state.now)
-            self.advance(state, .25)
+            advance_while_renewing(state, .25)
             return {}
         def wait(timeout):
             state.waits.append(timeout)
             if len(starts) == 1:
-                self.advance(state, 1)
+                advance_while_renewing(state, 1)
                 target = ("second", "") if change == "target" else ("printer", "")
                 state.monitor.update(target, playing=change == "playback")
             else:
@@ -485,7 +454,7 @@ class TestWorkerPolling:
         def status():
             starts.append(state.now)
             if len(starts) == 1:
-                self.advance(state, duration)
+                advance_while_renewing(state, duration)
             elif len(starts) > 2:
                 state.monitor.closed = True
             return {}
@@ -506,7 +475,7 @@ class TestWorkerPolling:
                 state.monitor.closed = True
             return {}
         state.client.status.side_effect = status
-        state.client.start_monitor.side_effect = lambda: self.advance(state, 6)
+        state.client.start_monitor.side_effect = lambda: advance_while_renewing(state, 6)
         state.monitor.update(("printer", ""), playing=True)
         state.monitor.run()
         assert starts == [phase, phase + 6]
@@ -531,3 +500,22 @@ def scheduled_worker(monkeypatch):
         state.monitor.closed = True
     state.monitor.condition.wait = wait
     return state
+
+
+@pytest.fixture
+def run_status_polls(scheduled_worker):
+    state = scheduled_worker
+
+    def run(count):
+        def wait(timeout):
+            state.waits.append(timeout)
+            if state.client.status.call_count >= count:
+                state.monitor.closed = True
+            else:
+                advance_while_renewing(state, timeout)
+
+        state.monitor.condition.wait = wait
+        state.monitor.update(("printer", ""), playing=False)
+        state.monitor.run()
+
+    return run
