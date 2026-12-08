@@ -4,7 +4,7 @@ import threading
 import time
 from unittest.mock import Mock, patch
 
-from .support import estimate_status, plugin
+from .support import estimate_status, plugin, send_activity
 
 
 class TestMetadataCache:
@@ -153,7 +153,7 @@ class TestWorkerMetadata:
 
         def wait(timeout):
             now[0] += .25
-            monitor.update(("printer", ""), playing=False)
+            send_activity(monitor, ("printer", ""), playing=False)
 
         printer.http.query_objects = Mock(side_effect=query)
         printer.http.file_metadata = Mock(return_value={"estimated_time": 2081})
@@ -163,7 +163,7 @@ class TestWorkerMetadata:
                 patch.object(plugin.time, "monotonic", side_effect=lambda: now[0]):
             monitor = plugin.Monitor(publish, lambda *target: printer)
             monitor.condition.wait = wait
-            monitor.update(("printer", ""), playing=False)
+            send_activity(monitor, ("printer", ""), playing=False)
             monitor.run()
         assert queries == [100, 103]
         assert [m['stats']['bed']['temperature'] for m in messages] == [61, 62]
@@ -176,7 +176,7 @@ class TestWorkerMetadata:
         pytest.param(False, id='target-change'),
         pytest.param(True, id='unload'),
     ])
-    def test_target_change_and_unload_cancel_blocked_metadata(self, unload):
+    def test_target_change_and_unload_cancel_blocked_metadata(self, unload, http_endpoint):
         local, peer = socket.socketpair()
         entered, next_status = threading.Event(), threading.Event()
         messages = []
@@ -193,13 +193,17 @@ class TestWorkerMetadata:
         clients = iter((printer, second))
         monitor = plugin.Monitor(messages.append, lambda *target: next(clients))
 
+        original_connect = plugin.NetworkOperation.connect
+
         def connect(operation, *args):
+            if threading.current_thread() is not monitor.thread:
+                return original_connect(operation, *args)
             entered.set()
             return operation.track(local)
 
         try:
             with patch.object(plugin.NetworkOperation, "connect", connect):
-                monitor.update(("first", ""), playing=False)
+                send_activity(monitor, (http_endpoint, ""), playing=False)
                 assert entered.wait(1)
                 assert any(('stats' in m for m in messages))
                 started = time.monotonic()
@@ -207,7 +211,7 @@ class TestWorkerMetadata:
                     monitor.close()
                     assert not monitor.thread.is_alive()
                 else:
-                    monitor.update(("second", ""), playing=False)
+                    send_activity(monitor, (http_endpoint, "second"), playing=False)
                     assert next_status.wait(0.5)
                 assert time.monotonic() - started < 0.7
                 assert printer.http.closed
@@ -217,7 +221,7 @@ class TestWorkerMetadata:
             monitor.close()
             peer.close()
 
-    def test_late_metadata_cannot_enrich_a_changed_target(self):
+    def test_late_metadata_cannot_enrich_a_changed_target(self, http_endpoint):
         entered, release, published = threading.Event(), threading.Event(), threading.Event()
         first, second = plugin.Printer("http://first"), plugin.Printer("http://second")
         for printer in (first, second):
@@ -240,9 +244,9 @@ class TestWorkerMetadata:
         clients = iter((first, second))
         monitor = plugin.Monitor(publish, lambda *target: next(clients))
         try:
-            monitor.update(("first", ""), playing=False)
+            send_activity(monitor, (http_endpoint, ""), playing=False)
             assert entered.wait(1)
-            monitor.update(("second", ""), playing=False)
+            send_activity(monitor, (http_endpoint, "second"), playing=False)
             release.set()
             assert published.wait(1)
             live = [m for m in messages if "stats" in m]
@@ -256,7 +260,7 @@ class TestWorkerMetadata:
         pytest.param(False, id='metadata-available'),
         pytest.param(True, id='metadata-failure'),
     ])
-    def test_live_status_is_published_before_blocked_metadata(self, failure):
+    def test_live_status_is_published_before_blocked_metadata(self, failure, http_endpoint):
         entered, release = threading.Event(), threading.Event()
         messages = []
         printer = plugin.Printer("http://printer")
@@ -276,7 +280,7 @@ class TestWorkerMetadata:
         printer.http.file_metadata = Mock(side_effect=metadata)
         monitor = plugin.Monitor(messages.append, lambda *target: printer)
         try:
-            monitor.update(("printer", ""), playing=False)
+            send_activity(monitor, (http_endpoint, ""), playing=False)
             assert entered.wait(1)
             live = [message for message in messages if "stats" in message]
             assert len(live) == 1, 'Live status must arrive while metadata is still blocked'

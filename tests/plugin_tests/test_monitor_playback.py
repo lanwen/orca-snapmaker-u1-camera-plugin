@@ -3,7 +3,7 @@ import threading
 import time
 from unittest.mock import Mock
 
-from .support import eventually, plugin
+from .support import acknowledge_frame, eventually, plugin, send_activity
 
 
 class TestMonitorPlayback:
@@ -14,32 +14,32 @@ class TestMonitorPlayback:
             client = Mock()
             client.status.return_value = {}
             def snapshot():
-                if target[0] == "old":
+                if target == worker.target:
                     entered.set()
                     release.wait(timeout=2)
-                return {"image": target[0]}
+                return {"image": "old" if target == worker.target else "new"}
             client.snapshot.side_effect = snapshot
             return client
 
         worker.monitor.client_factory = factory
-        worker.monitor.update(("old", ""), playing=True)
+        send_activity(worker.monitor, worker.target, playing=True)
         assert entered.wait(timeout=2)
-        worker.monitor.update(("new", ""), playing=True)
+        send_activity(worker.monitor, worker.second_target, playing=True)
         release.set()
         eventually(lambda: any(m.get("image") == "new" for m in worker.messages))
         assert not any((m.get('image') == 'old' for m in worker.messages))
 
     def test_frames_wait_for_display_acknowledgement(self, worker):
-        generation = worker.monitor.update(("printer", ""), playing=True)
+        generation = send_activity(worker.monitor, worker.target, playing=True)
         eventually(lambda: any("image" in m for m in worker.messages))
         client = worker.clients[0]
-        worker.monitor.update(("printer", ""), playing=True)
+        send_activity(worker.monitor, worker.target, playing=True)
         time.sleep(0.05)
         assert client.snapshot.call_count == 1
-        worker.monitor.frame_loaded(generation - 1)
+        acknowledge_frame(worker.monitor, generation - 1)
         time.sleep(0.05)
         assert client.snapshot.call_count == 1
-        worker.monitor.frame_loaded(generation)
+        acknowledge_frame(worker.monitor, generation)
         eventually(lambda: client.snapshot.call_count == 2)
 
     def test_generation_is_announced_before_frames_on_play_and_target_change(self, worker):
@@ -54,12 +54,12 @@ class TestMonitorPlayback:
                 displayed.append(message)
                 # Model the page: only frames from a known generation are acknowledged.
                 if sum(m["generation"] == message["generation"] for m in displayed) == 1:
-                    worker.monitor.frame_loaded(message["generation"])
+                    acknowledge_frame(worker.monitor, message["generation"])
 
         worker.monitor.publish = display
-        for target, playing in [(("first", ""), False), (("first", ""), True),
-                                (("second", ""), True)]:
-            generation = worker.monitor.update(target, playing=playing)
+        for target, playing in [(worker.target, False), (worker.target, True),
+                                (worker.second_target, True)]:
+            generation = send_activity(worker.monitor, target, playing=playing)
             assert generation in announced
             if playing:
                 eventually(lambda: sum(m["generation"] == generation for m in displayed) == 2)
@@ -80,7 +80,7 @@ class TestMonitorPlayback:
         client.status.return_value = {"stats": {"state": "printing"}}
         getattr(client, method).side_effect = error
         worker.monitor.client_factory = lambda *target: client
-        generation = worker.monitor.update(("printer", ""), playing=True)
+        generation = send_activity(worker.monitor, worker.target, playing=True)
         eventually(lambda: any(m.get("failed") for m in worker.messages))
 
         message = next(m for m in worker.messages if m.get("failed"))
@@ -90,11 +90,11 @@ class TestMonitorPlayback:
         assert any(m.get("stats") == {"state": "printing"} for m in worker.messages)
 
     def test_explicit_stop_closes_camera_but_keeps_status_available(self, worker):
-        generation = worker.monitor.update(("printer", ""), playing=True)
+        generation = send_activity(worker.monitor, worker.target, playing=True)
         eventually(lambda: any("image" in m for m in worker.messages))
         first = worker.clients[0]
-        worker.monitor.update(("printer", ""), playing=False)
-        worker.monitor.frame_loaded(generation)
+        send_activity(worker.monitor, worker.target, playing=False)
+        acknowledge_frame(worker.monitor, generation)
         eventually(lambda: len(worker.clients) == 2 and worker.clients[1].status.called)
         first.close.assert_called_once()
         worker.clients[1].start_monitor.assert_not_called()

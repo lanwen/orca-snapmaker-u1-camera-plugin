@@ -46,7 +46,7 @@ def http_endpoint(http_server, monkeypatch):
 
 
 @pytest.fixture
-def worker():
+def worker(http_endpoint):
     clients, messages = [], []
 
     def factory(*target):
@@ -59,7 +59,8 @@ def worker():
 
     monitor = plugin.Monitor(messages.append, factory)
     try:
-        yield types.SimpleNamespace(monitor=monitor, clients=clients, messages=messages)
+        yield types.SimpleNamespace(monitor=monitor, clients=clients, messages=messages,
+                                    target=(http_endpoint, ""), second_target=(http_endpoint, "second"))
     finally:
         monitor.close()
         assert not monitor.thread.is_alive()

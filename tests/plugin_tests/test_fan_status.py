@@ -46,16 +46,15 @@ class TestFanStatus:
     ])
     def test_cover_fans_require_detected_power(self, power, exhaust, circulation):
         status = {"purifier": {"power_detected": power, "exhaust_fan": {"speed": .6},
-                               "inner_fan": {"speed": 0}, "inner_fan_rpm": 0}}
+                               "inner_fan": {"speed": 0}, "inner_fan_rpm": 0},
+                  "heater_fan power_fan": {"speed": .4, "rpm": None}}
 
         result = plugin.print_metrics(status)
 
         assert result["exhaust_fan"] == exhaust
         assert result["circulation_fan"] == circulation
+        assert result["psu_fan"] == status["heater_fan power_fan"]
         assert result["hotend_fan"] == {"speed": None, "rpm": None}
 
-    def test_psu_fan_reports_only_its_current_reading(self):
-        reading = {"speed": .6, "rpm": None}
-
-        assert plugin.print_metrics({"heater_fan power_fan": reading})["psu_fan"] == reading
+    def test_absent_psu_fan_remains_unknown(self):
         assert plugin.print_metrics({})["psu_fan"] == {"speed": None, "rpm": None}

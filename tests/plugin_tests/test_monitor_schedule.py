@@ -1,9 +1,9 @@
 import pytest
 import threading
 import types
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from .support import plugin
+from .support import acknowledge_frame, plugin, send_activity, send_light
 
 
 class TestWorkerSchedule:
@@ -26,7 +26,7 @@ class TestWorkerSchedule:
                 state.now += timeout
             elif len(state.waits) == 2:
                 state.now += .1
-                state.monitor.update(("printer", ""), playing=False)
+                send_activity(state.monitor, ("printer", ""), playing=False)
             else:
                 state.monitor.closed = True
         state.monitor.condition.wait = wait
@@ -50,7 +50,9 @@ class TestWorkerSchedule:
         def command(enabled):
             state.now += command_duration
         state.client.set_light.side_effect = command
-        state.monitor.update(("printer", ""), True if command_duration else None, playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
+        if command_duration:
+            send_light(state.monitor, True)
         state.monitor.run()
         assert state.waits == [expected]
         state.client.start_monitor.assert_not_called()
@@ -73,7 +75,7 @@ class TestWorkerSchedule:
             else:
                 state.now += timeout
         state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         assert state.waits == [3, .5, 300]
         assert attempts == [100, 103]
@@ -97,11 +99,11 @@ class TestWorkerSchedule:
             state.waits.append(timeout)
             if len(state.waits) == 1:
                 state.now += .25
-                state.monitor.update(("second", ""), playing=False)
+                send_activity(state.monitor, ("second", ""), playing=False)
             else:
                 state.monitor.closed = True
         state.monitor.condition.wait = wait
-        state.monitor.update(("first", ""), playing=False)
+        send_activity(state.monitor, ("first", ""), playing=False)
         state.monitor.run()
         assert attempts == [(("first", ""), 100), (("second", ""), 100.25)]
         assert state.waits == [3, 3]
@@ -125,14 +127,14 @@ class TestWorkerSchedule:
             state.waits.append(timeout)
             if len(state.waits) == 1:
                 state.now = 101
-                state.monitor.frame_loaded(generation)
+                acknowledge_frame(state.monitor, generation)
             elif len(state.waits) <= 3:
                 state.now += timeout
-                state.monitor.update(("printer", ""), playing=True)
+                send_activity(state.monitor, ("printer", ""), playing=True)
             else:
                 state.monitor.closed = True
         state.monitor.condition.wait = wait
-        generation = state.monitor.update(("printer", ""), playing=True)
+        generation = send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.run()
         assert state.waits == [3, 2, 1, 2]
         assert status_times == [100, 103]
@@ -149,9 +151,9 @@ class TestWorkerSchedule:
         def snapshot():
             for deadline in range(101, 160):
                 state.now = deadline
-                assert state.monitor.renew(("printer", ""), state.monitor.generation, playing=True)
+                send_activity(state.monitor, ("printer", ""), playing=True)
             state.now = 159.5
-            assert state.monitor.renew(("printer", ""), state.monitor.generation, playing=True)
+            send_activity(state.monitor, ("printer", ""), playing=True)
             return {"image": "frame"}
         state.client.start_monitor.side_effect = renew
         state.client.snapshot.side_effect = snapshot
@@ -161,9 +163,9 @@ class TestWorkerSchedule:
                 state.monitor.closed = True
                 return
             state.now += timeout
-            state.monitor.update(("printer", ""), playing=True)
+            send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=True)
+        send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.run()
         assert state.waits == [.5]
         assert renewals == [100, 160]
@@ -173,12 +175,12 @@ class TestWorkerSchedule:
         state = scheduled_worker
         def metadata():
             state.now += 1
-            state.monitor.update(("printer", ""), playing=True)
+            send_activity(state.monitor, ("printer", ""), playing=True)
             if state.client.refresh_metadata.call_count > 1:
                 state.monitor.closed = True
             raise RuntimeError("metadata unavailable")
         state.client.refresh_metadata.side_effect = metadata
-        state.monitor.update(("printer", ""), playing=True)
+        send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.run()
         assert state.waits == [2]
         state.client.status.assert_called_once()
@@ -192,10 +194,10 @@ class TestWorkerSchedule:
         state = scheduled_worker
         def status():
             if state.client.status.call_count == 1:
-                state.monitor.update(("printer", ""), True, playing=False)
+                send_light(state.monitor, True)
             return {}
         state.client.status.side_effect = status
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         state.client.set_light.assert_called_once_with(True)
         assert state.client.status.call_count == 2
@@ -205,18 +207,18 @@ class TestWorkerSchedule:
         pytest.param('activation', id='activation'),
         pytest.param('snapshot', id='snapshot'),
     ])
-    def test_camera_failures_preserve_status_cadence_and_recover(self, failure):
-        now = [100.0]
-        messages, status_times, camera_times = [], [], []
-        client = Mock()
+    def test_camera_failures_preserve_status_cadence_and_recover(self, scheduled_worker, failure):
+        state = scheduled_worker
+        client = state.client
+        status_times, camera_times = [], []
 
         def status():
             assert not client.close.called
-            status_times.append(now[0])
+            status_times.append(state.now)
             return {"stats": {"state": "standby"}}
 
         def camera():
-            camera_times.append(now[0])
+            camera_times.append(state.now)
             if len(camera_times) <= 3:
                 raise OSError("http://printer?token=secret")
             return {"image": "frame"}
@@ -229,61 +231,49 @@ class TestWorkerSchedule:
             client.snapshot.side_effect = camera
 
         def wait(timeout):
-            now[0] += .25
-            monitor.update(("printer", ""), playing=True)
-            if now[0] >= 110:
-                monitor.closed = True
+            state.now += .25
+            send_activity(state.monitor, ("printer", ""), playing=True)
+            if state.now >= 110:
+                state.monitor.closed = True
 
-        with patch.object(plugin.threading.Thread, "start"), \
-                patch.object(plugin.time, "monotonic", side_effect=lambda: now[0]):
-            factory = Mock(return_value=client)
-            monitor = plugin.Monitor(messages.append, factory)
-            monitor.condition.wait = wait
-            monitor.update(("printer", ""), playing=True)
-            monitor.run()
+        state.monitor.condition.wait = wait
+        send_activity(state.monitor, ("printer", ""), playing=True)
+        state.monitor.run()
         assert status_times == [100, 103, 106, 109]
-        assert sum(((m.get('stats') or {}).get('state') == 'standby' for m in messages)) == 4
+        assert sum(((m.get('stats') or {}).get('state') == 'standby' for m in state.messages)) == 4
         assert camera_times == [100, 103, 106, 109]
-        assert any((m.get('image') == 'frame' for m in messages))
-        assert sum((m.get('failed', False) for m in messages)) == 3
-        assert 'secret' not in str(messages)
-        factory.assert_called_once()
+        assert any((m.get('image') == 'frame' for m in state.messages))
+        assert sum((m.get('failed', False) for m in state.messages)) == 3
+        assert 'secret' not in str(state.messages)
+        state.factory.assert_called_once()
         client.close.assert_called_once()
 
-    def test_camera_activates_immediately_and_renews_after_sixty_seconds(self):
-        now = [100]
-        client = Mock()
-        client.status.return_value = {}
+    def test_camera_activates_immediately_and_renews_after_sixty_seconds(self, scheduled_worker):
+        state = scheduled_worker
         activations = []
 
         def snapshot():
-            activations.append(client.start_monitor.call_count)
+            activations.append(state.client.start_monitor.call_count)
             if len(activations) == 3:
-                monitor.closed = True
+                state.monitor.closed = True
             else:
                 deadline = 159 if len(activations) == 1 else 160
-                while now[0] < deadline:
-                    now[0] += 1
-                    assert monitor.renew(("printer", ""), monitor.generation, playing=True)
-                monitor.frame_ready = True
+                advance_while_renewing(state, deadline - state.now)
+                assert acknowledge_frame(state.monitor, generation)
             return {"image": "frame"}
 
-        client.snapshot.side_effect = snapshot
-        with patch.object(plugin.threading.Thread, "start"), \
-                patch.object(plugin.time, "monotonic", side_effect=lambda: now[0]):
-            monitor = plugin.Monitor(Mock(), lambda *target: client)
-            monitor.update(("printer", ""), playing=True)
-            monitor.run()
+        state.client.snapshot.side_effect = snapshot
+        generation = send_activity(state.monitor, ("printer", ""), playing=True)
+        state.monitor.run()
         assert activations == [1, 1, 2]
-        client.close.assert_called_once()
+        state.client.close.assert_called_once()
 
 
 def advance_while_renewing(state, seconds):
     end = state.now + seconds
     while state.now < end:
         state.now = min(state.now + 1, end)
-        assert state.monitor.renew(state.monitor.target, state.monitor.generation,
-                                   playing=state.monitor.playing)
+        send_activity(state.monitor, state.monitor.target, playing=state.monitor.playing)
 
 
 class TestWorkerPolling:
@@ -361,7 +351,7 @@ class TestWorkerPolling:
             return {"image": "frame"}
         state.client.status.side_effect = status
         getattr(state.client, operation).side_effect = camera
-        state.monitor.update(("printer", ""), playing=True)
+        send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.run()
         assert starts == [100, 107.25]
         assert state.waits == [1.5]
@@ -393,7 +383,7 @@ class TestWorkerPolling:
             state.waits.append(timeout)
             if len(starts) == 1:
                 advance_while_renewing(state, 1)
-                assert state.monitor.renew(("printer", ""), state.monitor.generation, True, playing=False)
+                send_light(state.monitor, True)
             elif len(starts) == 2:
                 advance_while_renewing(state, timeout)
             else:
@@ -401,7 +391,7 @@ class TestWorkerPolling:
         state.client.status.side_effect = status
         state.client.set_light.side_effect = lambda enabled: advance_while_renewing(state, .25)
         state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         assert starts == [100, 101.75, 104.75]
         assert state.waits == [2.5] * 3
@@ -421,12 +411,12 @@ class TestWorkerPolling:
             if len(starts) == 1:
                 advance_while_renewing(state, 1)
                 target = ("second", "") if change == "target" else ("printer", "")
-                state.monitor.update(target, playing=change == "playback")
+                send_activity(state.monitor, target, playing=change == "playback")
             else:
                 state.monitor.closed = True
         state.client.status.side_effect = status
         state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         assert starts == [100, 101.25]
         assert state.waits == [2.75, 2.75]
@@ -439,7 +429,7 @@ class TestWorkerPolling:
             state.now += 4
             return {"stats": {"state": "standby"}}
         state.client.status.side_effect = status
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         assert state.waits == [300]
         state.client.status.assert_called_once()
@@ -459,7 +449,7 @@ class TestWorkerPolling:
                 state.monitor.closed = True
             return {}
         state.client.status.side_effect = status
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
         assert starts == [100, 100 + duration]
         assert state.waits == [3]
@@ -476,7 +466,7 @@ class TestWorkerPolling:
             return {}
         state.client.status.side_effect = status
         state.client.start_monitor.side_effect = lambda: advance_while_renewing(state, 6)
-        state.monitor.update(("printer", ""), playing=True)
+        send_activity(state.monitor, ("printer", ""), playing=True)
         state.monitor.run()
         assert starts == [phase, phase + 6]
         assert state.waits == pytest.approx([3])
@@ -493,7 +483,7 @@ def scheduled_worker(monkeypatch):
     state.factory = Mock(return_value=state.client)
     monkeypatch.setattr(plugin, "time", types.SimpleNamespace(monotonic=lambda: state.now))
     monkeypatch.setattr(plugin, "threading", types.SimpleNamespace(
-        Condition=threading.Condition, Thread=lambda **kwargs: Mock()))
+        Condition=threading.Condition, Lock=threading.Lock, Thread=lambda **kwargs: Mock()))
     state.monitor = plugin.Monitor(state.messages.append, state.factory)
     def wait(timeout=None):
         state.waits.append(timeout)
@@ -515,7 +505,7 @@ def run_status_polls(scheduled_worker):
                 advance_while_renewing(state, timeout)
 
         state.monitor.condition.wait = wait
-        state.monitor.update(("printer", ""), playing=False)
+        send_activity(state.monitor, ("printer", ""), playing=False)
         state.monitor.run()
 
     return run

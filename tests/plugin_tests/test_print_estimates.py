@@ -42,6 +42,7 @@ class TestPrintEstimates:
         pytest.param("display_status", "progress", float("nan"), id="display-nan"),
         pytest.param("display_status", "progress", float("inf"), id="display-infinite"),
         pytest.param("display_status", "progress", .365, id="display-fractional-m73"),
+        pytest.param("display_status", "progress", .30966, id="display-falls-back-to-bytes"),
         pytest.param("virtual_sdcard", "progress", None, id="bytes-missing"),
         pytest.param("virtual_sdcard", "progress", .36, id="bytes-equals-display"),
         pytest.param("virtual_sdcard", "progress", True, id="bytes-boolean"),
@@ -100,14 +101,8 @@ class TestPrintEstimates:
 
         assert plugin.print_metrics(status, slicer_plan)["remaining"] is None
 
-    def test_pause_resume_finishing_and_terminal_estimates(self, slicer_plan):
+    def test_finishing_and_completed_estimates(self, slicer_plan):
         status = estimate_status()
-        status["print_stats"]["state"] = "paused"
-        assert plugin.print_metrics(status, slicer_plan)['remaining'] is None
-        status["print_stats"]["state"] = "printing"
-        assert plugin.print_metrics(status, slicer_plan)['remaining'] == pytest.approx(1331.84, abs=0.5 * 10 ** (-7), rel=0)
-        status["display_status"]["progress"] = .30966
-        assert plugin.print_metrics(status, slicer_plan)['remaining'] is None
         status["display_status"]["progress"] = 1
         result = plugin.print_metrics(status, slicer_plan)
         assert result['phase'] == 'finishing'

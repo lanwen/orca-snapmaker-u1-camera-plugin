@@ -5,7 +5,7 @@ import types
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from .support import orca, plugin
+from .support import orca, plugin, send_activity
 
 
 @pytest.mark.parametrize("kind", ["device_screen_touch", "stream_mode"])
@@ -232,7 +232,7 @@ class TestHeartbeat:
         assert playing_page.monitor.generation > generation
         assert len(playing_page.targets) == 2
 
-    def test_stale_activity_and_light_cannot_renew_or_command_a_new_generation(self, connected):
+    def test_stale_activity_and_light_cannot_revive_an_invalidated_session(self, connected):
         generation = connected.monitor.generation
         connected.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
         expires = connected.monitor.expires
@@ -244,6 +244,22 @@ class TestHeartbeat:
         assert connected.monitor.expires == expires
         assert connected.monitor.light is None
         assert connected.resolve.call_count == 1
+
+    def test_stale_light_cannot_command_an_active_replacement_session(self, connected):
+        old_generation = connected.monitor.generation
+        connected.saved.return_value = ("selected.local", "selected-key")
+        connected.page.on_lifecycle_event(orca.LifecycleEvent.DeviceSelected, types.SimpleNamespace())
+        connected.activity()
+        new_generation = connected.monitor.generation
+        assert connected.monitor.target == ("http://selected.local", "selected-key")
+        assert connected.monitor.current(new_generation)
+        assert new_generation != old_generation
+
+        connected.page.on_message({"type": "light", "enabled": True, "generation": old_generation})
+        assert connected.monitor.light is None
+
+        connected.page.on_message({"type": "light", "enabled": True, "generation": new_generation})
+        assert connected.monitor.light is True
 
     @pytest.mark.parametrize("event", ["DeviceSelected", "PresetSelected", "PresetSaved"])
     def test_supported_events_invalidate_and_resolve_on_the_next_ui_callback(self, connected, event):
@@ -274,10 +290,6 @@ class TestHeartbeat:
         connected.page.on_message({"type": "light", "enabled": True, "generation": connected.monitor.generation})
         assert connected.monitor.light is True
         assert connected.resolve.call_count == 1
-        assert len(connected.targets) == 1
-
-    def test_unchanged_direct_update_does_not_repeat_the_target_announcement(self, connected):
-        connected.monitor.update(connected.monitor.target, playing=False)
         assert len(connected.targets) == 1
 
     def test_stream_switch_restarts_playback_and_rejects_old_page_messages(self, connected):
@@ -392,7 +404,7 @@ class TestHeartbeat:
             state.now += 2
         messages = []
         replacement = plugin.Monitor(messages.append)
-        replacement.update(("http://replacement.local", ""), playing=False)
+        send_activity(replacement, ("http://replacement.local", ""), playing=False)
         expires = replacement.expires
         def resolve(config):
             state.page.on_unload()
@@ -449,7 +461,7 @@ class TestHeartbeat:
     def test_token_cannot_outlive_its_captured_lease_even_after_another_renewal(self, connected):
         token = connected.monitor.session("light", connected.monitor.generation)
         connected.now += 2
-        assert connected.monitor.renew(connected.monitor.target, connected.monitor.generation)
+        connected.activity()
         renewed = connected.monitor.expires
         connected.now += 2
         assert connected.monitor.current(connected.monitor.generation)
@@ -461,7 +473,7 @@ class TestHeartbeat:
         token = connected.monitor.session("light", connected.monitor.generation)
         replacement = plugin.Monitor(lambda data: None)
         try:
-            replacement.update(connected.monitor.target)
+            send_activity(replacement, connected.monitor.target, playing=False)
             assert replacement.generation == connected.monitor.generation
             assert not replacement.apply(token, replacement.target, enabled=True)
             assert replacement.light is None

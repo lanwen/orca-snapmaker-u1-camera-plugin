@@ -84,7 +84,7 @@ class Monitor:
 
     def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False):
         if self.closed:
-            return self.generation
+            return
         target_changed = (invalidate or target != self.target
                           or bool(target) and time.monotonic() >= self.expires)
         playback_changed = type(playing) is bool and playing != self.playing
@@ -117,11 +117,6 @@ class Monitor:
                 message["screen_generation"] = screen.generation if screen.target else None
             self.publish(message)
         self.condition.notify_all()
-        return self.generation
-
-    def update(self, target, enabled=None, playing=None):
-        with self.condition:
-            return self._update(target, enabled, playing)
 
     def session(self, kind, generation):
         with self.condition:
@@ -162,7 +157,7 @@ class Monitor:
             if token.kind == "frame":
                 if target != self.target:
                     self._update(target)
-                self.frame_loaded(token.incoming)
+                self._frame_loaded(token.incoming)
             else:
                 if token.incoming is None and self.target is not None:
                     self._update(None)  # A fresh page needs its own target handshake.
@@ -243,18 +238,7 @@ class Monitor:
             if offer:
                 self.emit(generation, {"type": "video_offer", "sdp": offer["sdp"]})
 
-    def renew(self, target, generation, enabled=None, playing=None):
-        with self.condition:
-            if (not self.current(generation) or target != self.target
-                    or type(playing) is bool and playing != self.playing):
-                return False
-            self.expires = time.monotonic() + 3.5
-            if type(enabled) is bool:
-                self.light = enabled
-            self.condition.notify_all()
-            return True
-
-    def frame_loaded(self, generation):
+    def _frame_loaded(self, generation):
         with self.condition:
             if self.current(generation) and self.playing:
                 self.frame_ready = True

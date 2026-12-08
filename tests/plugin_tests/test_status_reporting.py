@@ -4,11 +4,11 @@ import socket
 import threading
 from unittest.mock import Mock, patch
 
-from .support import Endpoint, eventually, plugin
+from .support import Endpoint, eventually, plugin, send_activity
 
 
 class TestPrinterStatus:
-    def status_message(self, printer):
+    def status_message(self, printer, http_endpoint):
         messages, arrived = [], threading.Event()
 
         def publish(message):
@@ -18,7 +18,7 @@ class TestPrinterStatus:
 
         monitor = plugin.Monitor(publish, lambda *target: printer)
         try:
-            monitor.update((printer.http.address, "secret"), playing=False)
+            send_activity(monitor, (http_endpoint, "secret"), playing=False)
             assert arrived.wait(1)
             return messages[0]
         finally:
@@ -40,24 +40,28 @@ class TestPrinterStatus:
     ])
     def test_status_response_failures_use_safe_categories(self, http_endpoint, code, body, category):
         with patch.object(Endpoint, 'status_code', code), patch.object(Endpoint, 'status_body', body):
-            message = self.status_message(plugin.Printer(http_endpoint, "secret"))
+            message = self.status_message(plugin.Printer(http_endpoint, "secret"), http_endpoint)
             assert message.get('status_error') == category
             assert message['stats'] is None
             assert message['light'] is None
             assert 'secret' not in str(message)
             assert http_endpoint not in str(message)
 
-    def test_status_deadline_uses_timeout_category(self):
+    def test_status_deadline_uses_timeout_category(self, http_endpoint):
         local, peer = socket.socketpair()
         printer = plugin.Printer("http://printer")
 
-        def connect(operation, *args):
+        original_connect = plugin.NetworkOperation.connect
+
+        def connect(operation, host, port, secure):
+            if host != "printer":
+                return original_connect(operation, host, port, secure)
             return operation.track(local)
 
         try:
             with patch.object(plugin.NetworkOperation, "connect", connect), \
                     patch.object(plugin, "NETWORK_TIMEOUT", .1):
-                message = self.status_message(printer)
+                message = self.status_message(printer, http_endpoint)
             assert message['status_error'] == 'timeout'
         finally:
             printer.close()
@@ -72,7 +76,7 @@ class TestPrinterStatus:
     def test_status_timeout_network_and_unexpected_failures_are_safe(self, http_endpoint, error, category):
         printer = plugin.Printer(http_endpoint)
         printer.http.query_objects = Mock(side_effect=error)
-        message = self.status_message(printer)
+        message = self.status_message(printer, http_endpoint)
         assert message.get('status_error') == category
         assert 'secret' not in str(message)
 
@@ -98,12 +102,17 @@ class TestPrinterStatus:
     def test_cavity_temperature_uses_the_current_sensor_reading(self, http_endpoint, monkeypatch, reading, expected):
         sensor = "temperature_sensor cavity"
         status = {"print_stats": {"state": "standby"}, "heater_bed": {"temperature": 24}}
+        printer = plugin.Printer(http_endpoint)
+        initial = {**status, sensor: {"temperature": 27.5}}
+        monkeypatch.setattr(Endpoint, "status_body", json.dumps({"result": {"status": initial}}).encode())
+        assert printer.status()["stats"]["cavity_temperature"] == 27.5
+
         if reading is not None:
             status[sensor] = reading
         response = json.dumps({"result": {"status": status}}).encode()
         monkeypatch.setattr(Endpoint, "status_body", response)
 
-        stats = plugin.Printer(http_endpoint).status()["stats"]
+        stats = printer.status()["stats"]
 
         assert "temperature_sensor%20cavity=temperature" in Endpoint.requests[-1][0].split("?")[1].split("&")
         assert stats["cavity_temperature"] == expected
@@ -116,7 +125,7 @@ class TestStatusIsolation:
         client.status.side_effect = TimeoutError("token=secret")
         client.snapshot.return_value = {"image": "frame"}
         worker.monitor.client_factory = lambda *target: client
-        worker.monitor.update(("printer", ""), playing=True)
+        send_activity(worker.monitor, worker.target, playing=True)
         eventually(lambda: any("image" in m for m in worker.messages))
         assert any((m.get('status_error') == 'timeout' for m in worker.messages))
         assert not any((m.get('failed') for m in worker.messages))

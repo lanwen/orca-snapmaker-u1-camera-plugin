@@ -27,6 +27,13 @@ class Endpoint(BaseHTTPRequestHandler):
     status_body = None
     webcams = []
 
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            # Session invalidation can close the socket while a response is being written.
+            pass
+
     def do_GET(self):
         self.requests.append((self.path, self.headers.get("X-Api-Key")))
         self.send_response(self.status_code if self.path.startswith("/printer/objects/query?") else
@@ -73,6 +80,23 @@ def eventually(predicate):
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert predicate(), 'Worker did not reach expected state'
+
+
+def send_activity(monitor, target, *, playing):
+    generation = monitor.generation if monitor.target is not None else None
+    token = monitor.session("activity", generation)
+    assert token is not None and monitor.apply(token, target, playing=playing)
+    return monitor.generation
+
+
+def send_light(monitor, enabled):
+    token = monitor.session("light", monitor.generation)
+    assert token is not None and monitor.apply(token, monitor.target, enabled=enabled)
+
+
+def acknowledge_frame(monitor, generation):
+    token = monitor.session("frame", generation)
+    return token is not None and monitor.apply(token, monitor.target)
 
 
 def estimate_status():
