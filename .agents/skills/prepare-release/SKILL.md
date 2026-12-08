@@ -29,6 +29,9 @@ Replace only the content between `<!-- orca:public-notes:start -->` and `<!-- or
 Keep the release PR's existing format, generated notes, suggestions, source-PR comments, and all marker pairs intact.
 Public notes must be nonempty and contain no placeholder.
 Keep them as short as possible; 4,000 characters is a hard limit, not a target.
+
+## Save the reviewed notes
+
 After comparing every generated change with the public notes, check `I reviewed the public notes against the generated changes below.`
 
 Re-read the PR before saving; reconcile any new changes or suggestions before marking the notes reviewed.
