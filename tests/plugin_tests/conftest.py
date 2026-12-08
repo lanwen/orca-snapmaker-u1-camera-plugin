@@ -46,6 +46,20 @@ def http_endpoint(http_server, monkeypatch):
 
 
 @pytest.fixture
+def stall_http_response(http_endpoint, monkeypatch):
+    release = threading.Event()
+
+    def stall(path):
+        started = threading.Event()
+        monkeypatch.setattr(Endpoint, "stalled_response",
+                            types.SimpleNamespace(path=path, started=started, release=release))
+        return started
+
+    yield stall
+    release.set()
+
+
+@pytest.fixture
 def worker(http_endpoint):
     clients, messages = [], []
 

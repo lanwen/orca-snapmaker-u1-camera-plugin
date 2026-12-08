@@ -1,6 +1,5 @@
 import json
 import pytest
-import socket
 import threading
 from unittest.mock import Mock, patch
 
@@ -8,7 +7,7 @@ from .support import Endpoint, eventually, plugin, send_activity
 
 
 class TestPrinterStatus:
-    def status_message(self, printer, http_endpoint):
+    def status_message(self, printer):
         messages, arrived = [], threading.Event()
 
         def publish(message):
@@ -18,7 +17,7 @@ class TestPrinterStatus:
 
         monitor = plugin.Monitor(publish, lambda *target: printer)
         try:
-            send_activity(monitor, (http_endpoint, "secret"), playing=False)
+            send_activity(monitor, (printer.http.address, "secret"), playing=False)
             assert arrived.wait(1)
             return messages[0]
         finally:
@@ -40,32 +39,20 @@ class TestPrinterStatus:
     ])
     def test_status_response_failures_use_safe_categories(self, http_endpoint, code, body, category):
         with patch.object(Endpoint, 'status_code', code), patch.object(Endpoint, 'status_body', body):
-            message = self.status_message(plugin.Printer(http_endpoint, "secret"), http_endpoint)
+            message = self.status_message(plugin.Printer(http_endpoint, "secret"))
             assert message.get('status_error') == category
             assert message['stats'] is None
             assert message['light'] is None
             assert 'secret' not in str(message)
             assert http_endpoint not in str(message)
 
-    def test_status_deadline_uses_timeout_category(self, http_endpoint):
-        local, peer = socket.socketpair()
-        printer = plugin.Printer("http://printer")
+    def test_status_deadline_uses_timeout_category(self, http_endpoint, stall_http_response):
+        entered = stall_http_response("/printer/objects/query?")
+        with patch.object(plugin, "NETWORK_TIMEOUT", .1):
+            message = self.status_message(plugin.Printer(http_endpoint))
 
-        original_connect = plugin.NetworkOperation.connect
-
-        def connect(operation, host, port, secure):
-            if host != "printer":
-                return original_connect(operation, host, port, secure)
-            return operation.track(local)
-
-        try:
-            with patch.object(plugin.NetworkOperation, "connect", connect), \
-                    patch.object(plugin, "NETWORK_TIMEOUT", .1):
-                message = self.status_message(printer, http_endpoint)
-            assert message['status_error'] == 'timeout'
-        finally:
-            printer.close()
-            peer.close()
+        assert entered.is_set()
+        assert message['status_error'] == 'timeout'
 
     @pytest.mark.parametrize('error,category', [
         pytest.param(TimeoutError('url?token=secret'), 'timeout', id='deadline'),
@@ -76,7 +63,7 @@ class TestPrinterStatus:
     def test_status_timeout_network_and_unexpected_failures_are_safe(self, http_endpoint, error, category):
         printer = plugin.Printer(http_endpoint)
         printer.http.query_objects = Mock(side_effect=error)
-        message = self.status_message(printer, http_endpoint)
+        message = self.status_message(printer)
         assert message.get('status_error') == category
         assert 'secret' not in str(message)
 

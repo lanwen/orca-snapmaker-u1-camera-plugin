@@ -26,6 +26,7 @@ class Endpoint(BaseHTTPRequestHandler):
     status_code = 200
     status_body = None
     webcams = []
+    stalled_response = None
 
     def handle(self):
         try:
@@ -36,6 +37,11 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.requests.append((self.path, self.headers.get("X-Api-Key")))
+        stalled = self.stalled_response
+        if stalled is not None and self.path.startswith(stalled.path):
+            stalled.started.set()
+            stalled.release.wait()
+            return
         self.send_response(self.status_code if self.path.startswith("/printer/objects/query?") else
                            302 if self.path == "/redirect" else 401 if self.path == "/denied" else 200)
         if self.path == "/redirect":

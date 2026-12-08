@@ -1,9 +1,8 @@
 import pytest
-import socket
 import threading
 import time
 from queue import Queue
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from .support import acknowledge_frame, eventually, plugin, send_activity, send_light
 
@@ -11,39 +10,29 @@ from .support import acknowledge_frame, eventually, plugin, send_activity, send_
 class TestMonitorLifecycle:
     @pytest.mark.parametrize("unload", [False, True], ids=["target-change", "unload"])
     @pytest.mark.parametrize("operation", ["status", "start_monitor", "snapshot"])
-    def test_target_change_and_unload_interrupt_active_http(self, operation, unload, http_endpoint):
-        local, peer = socket.socketpair()
-        entered = threading.Event()
-        http = plugin.HttpClient("http://printer")
+    def test_target_change_and_unload_interrupt_active_http(self, operation, unload, http_endpoint, stall_http_response):
+        entered = stall_http_response("/camera-operation")
+        http = plugin.HttpClient(http_endpoint)
         first, second = Mock(), Mock()
         first.close.side_effect = http.close
         first.status.return_value = {}
-        getattr(first, operation).side_effect = lambda: http.request("/")
+        getattr(first, operation).side_effect = lambda: http.request("/camera-operation")
         second.status.return_value = {}
         clients = iter((first, second))
         monitor = plugin.Monitor(Mock(), lambda *args: next(clients))
-        original_connect = plugin.NetworkOperation.connect
-
-        def connect(operation, *args):
-            if threading.current_thread() is not monitor.thread:
-                return original_connect(operation, *args)
-            entered.set()
-            return operation.track(local)
         try:
-            with patch.object(plugin.NetworkOperation, "connect", connect):
-                send_activity(monitor, (http_endpoint, ""), playing=True)
-                assert entered.wait(1)
-                started = time.monotonic()
-                if unload:
-                    monitor.close()
-                    assert not monitor.thread.is_alive()
-                else:
-                    send_activity(monitor, (http_endpoint, "second"), playing=True)
-                    eventually(lambda: second.status.called)
-                assert time.monotonic() - started < 0.7
+            send_activity(monitor, (http_endpoint, ""), playing=True)
+            assert entered.wait(1)
+            started = time.monotonic()
+            if unload:
+                monitor.close()
+                assert not monitor.thread.is_alive()
+            else:
+                send_activity(monitor, (http_endpoint, "second"), playing=True)
+                eventually(lambda: second.status.called)
+            assert time.monotonic() - started < 0.7
         finally:
             monitor.close()
-            peer.close()
         first.close.assert_called_once()
 
     @pytest.mark.parametrize("action", ["light", "frame", "target", "close"])

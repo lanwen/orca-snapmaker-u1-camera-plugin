@@ -1,5 +1,4 @@
 import pytest
-import socket
 import threading
 import time
 from unittest.mock import Mock, patch
@@ -176,11 +175,11 @@ class TestWorkerMetadata:
         pytest.param(False, id='target-change'),
         pytest.param(True, id='unload'),
     ])
-    def test_target_change_and_unload_cancel_blocked_metadata(self, unload, http_endpoint):
-        local, peer = socket.socketpair()
-        entered, next_status = threading.Event(), threading.Event()
+    def test_target_change_and_unload_cancel_blocked_metadata(self, unload, http_endpoint, stall_http_response):
+        entered = stall_http_response("/metadata")
+        next_status = threading.Event()
         messages = []
-        printer = plugin.Printer("http://first")
+        printer = plugin.Printer(http_endpoint)
         printer.http.query_objects = Mock(return_value=estimate_status())
         printer.http.file_metadata = lambda filename: printer.http.json("/metadata")
         second = Mock()
@@ -193,33 +192,23 @@ class TestWorkerMetadata:
         clients = iter((printer, second))
         monitor = plugin.Monitor(messages.append, lambda *target: next(clients))
 
-        original_connect = plugin.NetworkOperation.connect
-
-        def connect(operation, *args):
-            if threading.current_thread() is not monitor.thread:
-                return original_connect(operation, *args)
-            entered.set()
-            return operation.track(local)
-
         try:
-            with patch.object(plugin.NetworkOperation, "connect", connect):
-                send_activity(monitor, (http_endpoint, ""), playing=False)
-                assert entered.wait(1)
-                assert any(('stats' in m for m in messages))
-                started = time.monotonic()
-                if unload:
-                    monitor.close()
-                    assert not monitor.thread.is_alive()
-                else:
-                    send_activity(monitor, (http_endpoint, "second"), playing=False)
-                    assert next_status.wait(0.5)
-                assert time.monotonic() - started < 0.7
-                assert printer.http.closed
-                assert printer.metadata is None
-                assert not any((m.get('failed') for m in messages))
+            send_activity(monitor, (http_endpoint, ""), playing=False)
+            assert entered.wait(1)
+            assert any('stats' in m for m in messages)
+            started = time.monotonic()
+            if unload:
+                monitor.close()
+                assert not monitor.thread.is_alive()
+            else:
+                send_activity(monitor, (http_endpoint, "second"), playing=False)
+                assert next_status.wait(0.5)
+            assert time.monotonic() - started < 0.7
+            assert printer.http.closed
+            assert printer.metadata is None
+            assert not any(m.get('failed') for m in messages)
         finally:
             monitor.close()
-            peer.close()
 
     def test_late_metadata_cannot_enrich_a_changed_target(self, http_endpoint):
         entered, release, published = threading.Event(), threading.Event(), threading.Event()

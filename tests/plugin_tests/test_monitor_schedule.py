@@ -149,11 +149,7 @@ class TestWorkerSchedule:
             if len(renewals) == 2:
                 state.monitor.closed = True
         def snapshot():
-            for deadline in range(101, 160):
-                state.now = deadline
-                send_activity(state.monitor, ("printer", ""), playing=True)
-            state.now = 159.5
-            send_activity(state.monitor, ("printer", ""), playing=True)
+            advance_while_renewing(state, 59.5)
             return {"image": "frame"}
         state.client.start_monitor.side_effect = renew
         state.client.snapshot.side_effect = snapshot
