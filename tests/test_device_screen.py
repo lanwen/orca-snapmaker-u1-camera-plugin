@@ -11,7 +11,7 @@ import zlib
 
 import pytest
 
-from test_plugin import Endpoint, plugin
+from plugin_tests.support import Endpoint, plugin
 
 
 def chunk(name, data):
