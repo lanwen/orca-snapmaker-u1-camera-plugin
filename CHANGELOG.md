@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+
+- docs: add a release publishing skill (#139) ([a79cd17](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/a79cd17e21cf5a9c7dd78f3ca7785e4617fd4f41))
+- refactor: organize tests by behavior (#138) ([711b4f2](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/711b4f2c97538c429dec792204911fcb640546a2))
+- feat: add interactive printer screen (#136) ([70e2484](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/70e2484ca61032b19d98f2ead4edf0e241ec6be8))
+
 ## 0.9.1
 
 - fix: identify nozzle temperature in standby (#134) ([ab66c8f](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/ab66c8f31bf64f999f5116afbbff811eae44f0b4))
