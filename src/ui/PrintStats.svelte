@@ -45,30 +45,46 @@
     );
   }
   function coolingTracker() {
+    const windowMs = 60_000;
+    const maxGapMs = 10_000;
     let identity: unknown;
     let samples: { at: number; temperature: number }[] = [];
+    let settled = false;
     return (value: Heater = {}, at: number, tool?: number) => {
-      if (identity !== tool) {
+      const previous = samples.at(-1);
+      if (identity !== tool || (previous && (at - previous.at > maxGapMs || at < previous.at))) {
         samples = [];
+        settled = false;
       }
       identity = tool;
       if (value.target !== 0 || !number(value.temperature)) {
         samples = [];
+        settled = false;
         return false;
       }
-      const previous = samples.at(-1);
-      // Missing status breaks the observation window; silence is not stability.
-      if (previous && (at - previous.at > 10000 || at < previous.at)) {
-        samples = [];
-      }
       samples.push({ at, temperature: value.temperature });
-      while (samples.length > 1 && samples[1].at <= at - 60000) {
+      while (samples.length > 1 && samples[1].at <= at - windowMs) {
         samples.shift();
       }
-      const temperatures = samples.map((sample) => sample.temperature);
-      return (
-        at - samples[0].at >= 60000 && Math.max(...temperatures) - Math.min(...temperatures) <= 1
-      );
+      if (at - samples[0].at < windowMs) {
+        return false;
+      }
+      const midpoint = at - windowMs / 2;
+      let earlierTotal = 0;
+      let earlierCount = 0;
+      let laterTotal = 0;
+      for (const sample of samples) {
+        if (sample.at < midpoint) {
+          earlierTotal += sample.temperature;
+          earlierCount += 1;
+        } else {
+          laterTotal += sample.temperature;
+        }
+      }
+      const drop = earlierTotal / earlierCount - laterTotal / (samples.length - earlierCount);
+      const minimumDrop = settled ? 1 : 0.5;
+      settled = drop < minimumDrop;
+      return settled;
     };
   }
   const activeTool = $derived(selectTool(stats?.tools).active);
