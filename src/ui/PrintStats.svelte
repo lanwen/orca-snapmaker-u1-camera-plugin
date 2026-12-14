@@ -1,3 +1,11 @@
+<script module lang="ts">
+  export function estimateDuration(seconds: number) {
+    const minutes = Math.ceil(seconds / 60);
+    const hours = minutes >= 60 ? Math.floor(minutes / 60) + 'h ' : '';
+    return hours + (minutes % 60) + 'm';
+  }
+</script>
+
 <script lang="ts">
   import type { Heater, PrintStats } from './types';
   import { selectTool } from './tool-selection';
@@ -5,6 +13,7 @@
   import FanSpeed from './FanSpeed.svelte';
   import Toolheads from './Toolheads.svelte';
   import PrintState from './PrintState.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   let {
     stats,
     receivedAt,
@@ -19,17 +28,6 @@
   const number = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
-  function duration(value: unknown, estimate = false) {
-    if (!number(value)) {
-      return '—';
-    }
-    const minutes = estimate ? Math.ceil(value / 60) : Math.floor(value / 60);
-    return value === 0
-      ? '0m'
-      : minutes < 1
-        ? '<1m'
-        : (minutes >= 60 ? Math.floor(minutes / 60) + 'h ' : '') + (minutes % 60) + 'm';
-  }
   function elapsedClock(value: unknown) {
     if (!number(value)) {
       return '—';
@@ -162,6 +160,13 @@
           : '',
   );
   const progress = $derived(number(stats?.progress) ? Math.min(100, stats.progress * 100) : null);
+  const showProgress = $derived(!standby && !preparing && !missing);
+  const percent = $derived(showProgress && progress !== null ? Math.floor(progress) : null);
+  const currentLayer = $derived(
+    showProgress && number(stats?.current_layer) && number(stats?.total_layer)
+      ? stats.current_layer
+      : null,
+  );
   const indeterminate = $derived(preparing || (activePrint && !progress));
   const bedTemperature = $derived(temperature(stats?.bed, settled.bed));
   const hotendTemperature = $derived(temperature(hotend, settled.hotend));
@@ -203,7 +208,8 @@
       ><span class="temperature-current"
         >{#if value.direction}<span class="temperature-arrow {value.direction}" aria-hidden="true"
             >{value.direction === 'heating' ? '↑' : '↓'}</span
-          >{/if}{value.current} <small class="temperature-unit">°C</small></span
+          >{/if}<RollingNumber value={value.current} />
+        <small class="temperature-unit">°C</small></span
       >
     </span>
   {:else if value.visible}<span class="heater-temperature"
@@ -227,8 +233,8 @@
     <PrintState id="stats-state" {stats} />
     <div class="stats-primary">
       <span id="stats-message" hidden={!message}>{message}</span>
-      <strong id="progress-value" hidden={standby || preparing || missing || progress === null}
-        >{progress === null ? '—' : Math.floor(progress) + '%'}</strong
+      <strong id="progress-value" hidden={percent === null}
+        >{#if percent !== null}<RollingNumber value={percent} />%{:else}—{/if}</strong
       >
     </div>
   </div>
@@ -236,29 +242,31 @@
     <div class="journey-header">
       <div id="remaining-stat" hidden={!showEstimate}>
         <strong id="remaining-value">
-          {#if number(stats?.remaining)}
-            <small class="approximation">≈</small> {duration(stats.remaining, true)}
+          {#if showEstimate && number(stats?.remaining)}
+            <small class="approximation">≈</small>
+            <RollingNumber
+              value={stats.remaining}
+              formatted={estimateDuration(stats.remaining)}
+              easing="linear"
+            />
           {:else}—{/if}
         </strong><span>left</span>
       </div>
       <div id="plan-stat" hidden={!showPlan}>
         <strong id="plan-value">
           {#if number(stats?.planned_total)}
-            <small class="approximation">≈</small> {duration(stats.planned_total, true)}
+            <small class="approximation">≈</small> {estimateDuration(stats.planned_total)}
           {:else}—{/if}
         </strong>
         <span id="plan-caption" hidden={!preparing}>+ preparation</span>
       </div>
-      <div
-        id="layers-stat"
-        aria-label="Layers"
-        hidden={standby ||
-          preparing ||
-          missing ||
-          !number(stats?.current_layer) ||
-          !number(stats?.total_layer)}
-      >
-        <span id="layers-value">{layer(stats?.current_layer)} / {layer(stats?.total_layer)}</span>
+      <div id="layers-stat" aria-label="Layers" hidden={currentLayer === null}>
+        <span id="layers-value"
+          >{#if currentLayer !== null}<RollingNumber
+              value={currentLayer}
+              formatted={layer(currentLayer)}
+            /> / {layer(stats?.total_layer)}{:else}—{/if}</span
+        >
       </div>
     </div>
     <div
@@ -290,7 +298,11 @@
       <div hidden={!number(stats?.elapsed)}>
         <dt>Elapsed</dt>
         <dd id="elapsed-value" title="Printer-reported elapsed time, to the second">
-          {elapsedClock(stats?.elapsed)}
+          {#if !standby && !missing && number(stats?.elapsed)}<RollingNumber
+              value={stats.elapsed}
+              formatted={elapsedClock(stats.elapsed)}
+              easing="linear"
+            />{:else}—{/if}
         </dd>
       </div>
       <div id="finish-stat" hidden={!showFinish}>
@@ -316,7 +328,7 @@
         hidden={!hotendTemperature.visible}
         aria-label={standby && !standbyToolhead ? undefined : 'Current toolhead temperature'}
       >
-        {@render heaterTemperature(hotendTemperature)}
+        {#key activeTool}{@render heaterTemperature(hotendTemperature)}{/key}
       </dd>
     {/snippet}
     {#snippet bed()}<dt id="bed-label" hidden={!bedTemperature.visible}>Bed</dt>
@@ -333,7 +345,8 @@
       <dt id="cavity-label">Cavity</dt>
       <dd id="cavity-value">
         <span class="temperature-current"
-          >{Math.round(value)} <small class="temperature-unit">°C</small></span
+          ><RollingNumber value={Math.round(value)} />
+          <small class="temperature-unit">°C</small></span
         >
       </dd>
     {/snippet}

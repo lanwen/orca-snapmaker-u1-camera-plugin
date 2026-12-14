@@ -1,5 +1,6 @@
 <script lang="ts">
   import FanIcon from './FanIcon.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   import type { Fan } from './types';
   let { label, value }: { label: string; value?: Fan } = $props();
   const number = (value: unknown): value is number =>
@@ -57,7 +58,7 @@
   >
     <dt>{label}</dt>
     <dd>
-      {#if speed !== null}{speed} <small class="fan-unit">%</small>{/if}
+      {#if speed !== null}<RollingNumber value={speed} /> <small class="fan-unit">%</small>{/if}
       {#if rpm !== null}<span
           class="fan-tooltip"
           style:top={tooltipTop + 'px'}

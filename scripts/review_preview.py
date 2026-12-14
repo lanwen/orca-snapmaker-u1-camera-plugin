@@ -676,7 +676,11 @@ def review(directory, output, states, widths, gifs=False, height=900):
                 client.evaluate("""(async () => {
                   window.previewDriver.selectState(%s);
                   document.querySelector('.viewer').scrollTop = 0;
-                  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                  await new Promise(resolve => requestAnimationFrame(resolve));
+                  for (const counter of document.querySelectorAll('.counter')) {
+                    counter.getAnimations({subtree:true}).forEach(animation => animation.finish());
+                  }
+                  await new Promise(resolve => requestAnimationFrame(resolve));
                 })()""" % json.dumps(state))
                 if state == "camera-webrtc":
                     client.wait_for("""(() => {

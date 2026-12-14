@@ -68,6 +68,83 @@ class TestPreviewDriver:
             client.wait_for("Boolean(document.querySelector('.chosen .index-tab'))")
             yield client
 
+    def test_progress_rolls_only_between_known_different_percentages(self, client):
+        client.call("Animation.enable")
+        client.call("Animation.setPlaybackRate", {"playbackRate": 0})
+        sample = """window.previewDriver.withSamples(async update => {
+          const stats = window.previewDriver.sample;
+          const field = document.querySelector('#progress-value');
+          const moving = () => field.getAnimations({subtree:true}).length > 0;
+          await update({...stats, progress:undefined});
+          await update({...stats, progress:0.49});
+          const first = moving();
+          await update({...stats, progress:0.499});
+          const unchanged = moving();
+          await update({...stats, progress:0.50});
+          const changed = moving();
+          await update({...stats, progress:0.51});
+          const latest = field.textContent;
+          await update({...stats, progress:undefined});
+          return {first, unchanged, changed, latest, hidden:!field.getClientRects().length};
+        })"""
+        for preference in ('no-preference', 'reduce'):
+            client.call("Emulation.setEmulatedMedia", {
+                "features": [{"name": "prefers-reduced-motion", "value": preference}],
+            })
+            assert client.evaluate(sample) == {
+                "first": False, "unchanged": False, "changed": preference == 'no-preference',
+                "latest": "51%", "hidden": True,
+            }
+
+    def test_counter_timing_follows_the_reading(self, client):
+        client.call("Animation.enable")
+        client.call("Animation.setPlaybackRate", {"playbackRate": 0})
+        timings = client.evaluate("""window.previewDriver.withSamples(async update => {
+          const stats = window.previewDriver.sample;
+          await update({...stats, elapsed:stats.elapsed + 1, remaining:stats.remaining - 60,
+            progress:stats.progress + 0.1, current_layer:stats.current_layer + 1,
+            bed:{...stats.bed, temperature:stats.bed.temperature + 1}});
+          const readings = ['elapsed', 'remaining', 'progress', 'layers', 'bed'];
+          return Object.fromEntries(readings.map(name => {
+            const field = document.getElementById(name + '-value');
+            const rolls = field.getAnimations({subtree:true});
+            return [name, rolls.map(({effect}) => [effect.getTiming().duration, effect.getKeyframes()[0].easing])];
+          }));
+        })""")
+        for name, rolls in timings.items():
+            easing = 'linear' if name in ('elapsed', 'remaining') else 'ease-out'
+            assert rolls and all(roll == [100, easing] for roll in rolls), (name, rolls)
+
+    def test_remaining_time_smoothly_fits_the_displayed_digits(self, client):
+        client.call("Animation.enable")
+        client.call("Animation.setPlaybackRate", {"playbackRate": 0})
+        changes = client.evaluate("""window.previewDriver.withSamples(async update => {
+          const stats = window.previewDriver.sample;
+          const field = document.querySelector('#remaining-value');
+          const width = () => field.getBoundingClientRect().width;
+          const change = async minutes => {
+            const start = width();
+            await update({...stats, remaining:minutes * 60});
+            const rolls = field.getAnimations({subtree:true});
+            const during = width();
+            for (const roll of rolls) roll.currentTime = roll.effect.getTiming().duration / 2;
+            const middle = width();
+            for (const roll of rolls) roll.finish();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return {start, during, middle, end:width()};
+          };
+          const results = [];
+          for (const [wide, narrow] of [[17, 8], [73, 63], [60, 59]]) {
+            await change(wide);
+            results.push([await change(narrow), await change(wide)]);
+          }
+          return results;
+        })""")
+        for shrink, grow in changes:
+            assert shrink['start'] == shrink['during'] > shrink['middle'] > shrink['end']
+            assert grow['start'] == grow['during'] < grow['middle'] < grow['end']
+            assert grow['end'] == shrink['start']
+
     def test_short_view_keeps_header_clear_and_scrolls_to_statistics(self, client):
         client.call("Emulation.setDeviceMetricsOverride", {"width": 430, "height": 255,
                                                            "deviceScaleFactor": 1, "mobile": False})
