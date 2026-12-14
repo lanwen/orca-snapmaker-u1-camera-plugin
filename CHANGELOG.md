@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- fix: keep cooling arrows steady at room temperature (#141) ([12d0450](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/12d0450a1bdc1520faa23c076a19f238923b9be8))
+
 ## 0.10.0
 
 - docs: add a release publishing skill (#139) ([a79cd17](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/a79cd17e21cf5a9c7dd78f3ca7785e4617fd4f41))
