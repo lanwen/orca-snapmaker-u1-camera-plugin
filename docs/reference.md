@@ -92,6 +92,8 @@ Entire absent sections, such as job progress in standby, still collapse.
 Reduced-motion mode keeps all gradients still.
 
 Metadata refreshes at most every 30 seconds, including successful entries, to observe updated metadata.
+The status update that triggers a refresh can still use validated metadata for the current run.
+The next status update uses the refresh result.
 Filename or file-size changes, inactive-to-active transitions, and backwards clock or file-position movement clear cached metadata and fetch immediately.
 Pause/resume without a reset remains the same run.
 A failed or malformed refresh clears estimate metadata until the next bounded retry while live status remains usable.

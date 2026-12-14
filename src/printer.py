@@ -239,8 +239,6 @@ class Printer:
         if new_run or not active:
             self.metadata, self.metadata_retry_at = None, 0
             self.slice_metadata, self.slice_mapping = {}, None
-        if time.monotonic() >= self.metadata_retry_at:
-            self.metadata = None
         if active:
             mapping = (status.get("print_task_config") or {}).get("extruder_map_table")
             if isinstance(mapping, list) and mapping:

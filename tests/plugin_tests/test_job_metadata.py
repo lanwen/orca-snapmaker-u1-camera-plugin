@@ -31,12 +31,12 @@ class TestMetadataCache:
             clock.return_value = 130
             printer.http.file_metadata.return_value = {"slicer": "OrcaSlicer", "estimated_time": 3000,
                                                         "modified": 2}
-            assert printer.status()['stats']['planned_total'] is None
+            assert printer.status()['stats']['planned_total'] == 2081
             printer.refresh_metadata()
             assert printer.status()['stats']['planned_total'] == 3000
             printer.http.file_metadata.side_effect = RuntimeError("Unavailable")
             clock.return_value = 160
-            assert printer.status()['stats']['planned_total'] is None
+            assert printer.status()['stats']['planned_total'] == 3000
             printer.refresh_metadata()
             assert printer.status()['stats']['planned_total'] is None
             before = printer.http.file_metadata.call_count
