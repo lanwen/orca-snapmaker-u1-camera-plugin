@@ -94,6 +94,12 @@ Use the arrow buttons beside it to move to the previous or next state.
 You can also click the state button or reach it with the keyboard.
 Choose **Printer screen** to try moving, focusing, minimizing, and unlocking the simulated screen.
 Choose **Printer screen unavailable** to review the recovery hint.
+Choose **Rolling numbers** or open `dist/screenshots/counters.html` to try single-digit changes, rollovers, and large jumps.
+Use **Step** to switch between readings or **¼ speed** to inspect the roll.
+The default **By reading** setting rolls elapsed and remaining time at a constant speed and eases out other readings.
+Each roll takes 100 ms at normal speed.
+The duration and easing controls apply to both the enlarged examples and the sample print panel.
+They only change the preview.
 The four-state showcase remains a separate view for README screenshots.
 The four standalone views include a simulated Orca window and the selected Snapmaker U1 tab.
 They use the production camera page with fixed sample data and make no printer requests.
@@ -103,6 +109,7 @@ For repeated reviews with dependencies already installed, rebuild the self-conta
 
 ```sh
 mise exec -- python scripts/build.py
+mise exec -- pnpm exec vite build --mode counters
 mise exec -- python scripts/prepare_screenshots.py
 ```
 

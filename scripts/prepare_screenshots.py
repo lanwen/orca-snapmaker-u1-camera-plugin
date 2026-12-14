@@ -585,6 +585,8 @@ body .viewer #camera { background:#17202be8; border-color:#ffffff40; }
     options = "".join('<button type="button" data-preview-state="' + state +
                       '" aria-pressed="' + str(state == "preparing").lower() + '">' + label + '</button>'
                       for state, label in PREVIEW_LABELS.items())
+    if (output / "counters.html").is_file():
+        options += '<a href="counters.html">Rolling numbers ↗</a>'
     controls = ('<aside id="preview-controls" aria-label="Offline preview controls">'
                 '<div id="preview-picker"><button type="button" id="preview-state" '
                 'aria-label="Choose preview state" aria-expanded="false" aria-controls="preview-menu" '

@@ -2,6 +2,7 @@
   import { onMount, tick, type Snippet } from 'svelte';
   import type { PrintStats, Toolhead } from './types';
   import { selectTool } from './tool-selection';
+  import RollingNumber from './RollingNumber.svelte';
   let {
     stats,
     standbyToolhead,
@@ -246,7 +247,8 @@
                 class:cooling={target < tool.heater.temperature}
                 aria-label={'Target ' + Math.round(target) + ' °C'}
                 >{target > tool.heater.temperature ? '↗' : '↘'}</span
-              >{/if}{Math.round(tool.heater.temperature)} <small>°C</small></span
+              >{/if}<RollingNumber value={Math.round(tool.heater.temperature)} />
+            <small>°C</small></span
           >
         {/if}
         {#if id === active}

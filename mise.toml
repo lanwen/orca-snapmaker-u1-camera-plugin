@@ -16,7 +16,7 @@ run = "python scripts/build.py"
 [tasks."screenshots:prepare"]
 description = "Prepare the all-states UI preview and four screenshot views"
 depends = ["build"]
-run = "python scripts/prepare_screenshots.py"
+run = ["pnpm exec vite build --mode counters", "python scripts/prepare_screenshots.py"]
 
 [tasks."screenshots:review"]
 description = "Review prepared UI states in headless Chrome without rebuilding"
