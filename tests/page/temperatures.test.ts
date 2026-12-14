@@ -37,7 +37,7 @@ test('heater targets show the direction only outside the temperature tolerance',
   }
 });
 
-test('off heaters hide cooling indicators after a minute within one degree and resume on movement', () => {
+test('off heaters hide cooling indicators near room temperature and resume on sustained cooling', () => {
   selectPrinter();
   const update = (bed: number, hotend: number, target = 0) =>
     publish({
@@ -51,7 +51,7 @@ test('off heaters hide cooling indicators after a minute within one degree and r
   update(24, 90);
   for (let seconds = 5; seconds <= 60; seconds += 5) {
     advance(5000);
-    update(seconds % 10 === 0 ? 24 : 25, 90 - seconds / 5);
+    update(seconds % 10 === 0 ? 24 : 25.5, 90 - seconds / 5);
     assert.equal(field('bed-value').querySelector('.temperature-arrow') === null, seconds === 60);
     assert.ok(
       field('hotend-value').querySelector('.temperature-arrow'),
@@ -59,20 +59,35 @@ test('off heaters hide cooling indicators after a minute within one degree and r
     );
   }
   assert.deepEqual(numbers(field('bed-value')), [24]);
-  advance(5000);
-  update(26, 77);
-  assert.ok(field('bed-value').querySelector('.temperature-arrow'), 'Movement restores cooling');
   for (let seconds = 5; seconds <= 60; seconds += 5) {
     advance(5000);
-    update(26, 77);
+    update(seconds % 10 === 0 ? 24 : 25.5, 78);
+    assert.equal(field('bed-value').querySelector('.temperature-arrow'), null);
+  }
+  assert.equal(field('hotend-value').querySelector('.temperature-arrow'), null);
+  for (let seconds = 5; seconds <= 30; seconds += 5) {
+    advance(5000);
+    update(24, 78);
+    assert.equal(field('bed-value').querySelector('.temperature-arrow'), null);
+  }
+  advance(5000);
+  update(23, 78);
+  assert.equal(field('bed-value').querySelector('.temperature-arrow'), null);
+  for (let seconds = 5; seconds <= 60; seconds += 5) {
+    advance(5000);
+    update(23 - seconds / 10, 78);
+  }
+  assert.equal(field('bed-value').querySelector('.temperature-arrow')?.textContent, '↓');
+  for (let seconds = 5; seconds <= 60; seconds += 5) {
+    advance(5000);
+    update(17, 78);
   }
   assert.equal(field('bed-value').querySelector('.temperature-arrow'), null);
-  assert.equal(field('hotend-value').querySelector('.temperature-arrow'), null);
   advance(5000);
-  update(26, 77, 20);
-  assert.equal(field('bed-value').querySelector('sub')?.textContent, '20 °C');
+  update(17, 78, 20);
+  assert.equal(field('bed-value').querySelector('sup')?.textContent, '20 °C');
   advance(5000);
-  update(26, 77);
+  update(17, 78);
   assert.ok(
     field('bed-value').querySelector('.temperature-arrow'),
     'Changing the target resets stability',
