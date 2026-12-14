@@ -166,9 +166,10 @@ class TestToolheadStatus:
         status.update({"toolhead": {"extruder": "extruder"},
                        "print_task_config": {"extruder_map_table": [0, 1]}})
         first, second = "PLA profile", "PETG profile"
+        planned_total = 2081
         printer.http.query_objects = Mock(return_value=status)
         printer.http.file_metadata = Mock(return_value={
-            "slicer": "OrcaSlicer", "estimated_time": 2081,
+            "slicer": "OrcaSlicer", "estimated_time": planned_total,
             "filament_name": f'"{first}";"{second}"', "filament_used_mm": [100, 200],
         })
         with patch.object(plugin.time, "monotonic", return_value=100) as clock:
@@ -186,9 +187,11 @@ class TestToolheadStatus:
             printer.http.file_metadata.side_effect = TimeoutError
             result = printer.status()["stats"]
             assert result["material_profile"] == second
-            assert result["planned_total"] is None
+            assert result["planned_total"] == planned_total
             printer.refresh_metadata()
-            assert printer.status()["stats"]["material_profile"] == second
+            result = printer.status()["stats"]
+            assert result["material_profile"] == second
+            assert result["planned_total"] is None
 
             status["print_task_config"]["extruder_map_table"] = [1, 0]
             assert printer.status()["stats"]["material_profile"] == first
