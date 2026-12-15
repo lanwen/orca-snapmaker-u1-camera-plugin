@@ -94,6 +94,27 @@ test('off heaters hide cooling indicators near room temperature and resume on su
   );
 });
 
+test('off heaters show slower cooling while well above the cavity temperature', () => {
+  selectPrinter();
+  const cavity = 25;
+  for (let seconds = 0; seconds <= 60; seconds += 5) {
+    if (seconds > 0) {
+      advance(5000);
+    }
+    publish({
+      generation: 1,
+      stats: {
+        state: 'standby',
+        cavity_temperature: cavity,
+        bed: { temperature: cavity + 4 - seconds / 100, target: 0 },
+        hotend: { temperature: cavity + 15 - seconds / 100, target: 0 },
+      },
+    });
+  }
+  assert.equal(field('hotend-value').querySelector('.temperature-arrow')?.textContent, '↓');
+  assert.equal(field('bed-value').querySelector('.temperature-arrow'), null);
+});
+
 test('missing readings and printer changes cannot establish cooling stability', () => {
   selectPrinter();
   const update = (hotend = { temperature: 25, target: 0 }, generation = 1) =>

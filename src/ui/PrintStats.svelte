@@ -48,7 +48,7 @@
     let identity: unknown;
     let samples: { at: number; temperature: number }[] = [];
     let settled = false;
-    return (value: Heater = {}, at: number, tool?: number) => {
+    return (value: Heater = {}, at: number, cavity: unknown, tool?: number) => {
       const previous = samples.at(-1);
       if (identity !== tool || (previous && (at - previous.at > maxGapMs || at < previous.at))) {
         samples = [];
@@ -80,7 +80,9 @@
         }
       }
       const drop = earlierTotal / earlierCount - laterTotal / (samples.length - earlierCount);
-      const minimumDrop = settled ? 1 : 0.5;
+      const wellAboveCavity = number(cavity) && value.temperature - cavity > 5;
+      const settlingDrop = wellAboveCavity ? 0.1 : 0.5;
+      const minimumDrop = settled ? settlingDrop * 2 : settlingDrop;
       settled = drop < minimumDrop;
       return settled;
     };
@@ -98,8 +100,8 @@
   let settled = $state.raw({ bed: false, hotend: false });
   $effect(() => {
     settled = {
-      bed: trackBedCooling(stats?.bed, receivedAt),
-      hotend: trackHotendCooling(hotend, receivedAt, activeTool),
+      bed: trackBedCooling(stats?.bed, receivedAt, stats?.cavity_temperature),
+      hotend: trackHotendCooling(hotend, receivedAt, stats?.cavity_temperature, activeTool),
     };
   });
   function temperature(value: Heater = {}, settled = false) {
