@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- fix: keep cooling arrows visible during slow cooldown (#147) ([0a1853c](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/0a1853cca36be0556ef3124e55d9d04aec0baafb))
+- fix: keep time left visible during metadata refresh (#146) ([63ed6ab](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/63ed6ab25aa1d2c6da940b70a1fe95b41ede5710))
+- feat(ui): roll changing digits in printer statistics (#144) ([8ba8090](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/8ba80906af57d8bbb30362f0de3bd04723c37aa2))
+
 ## 0.10.1
 
 - fix: keep cooling arrows steady at room temperature (#141) ([12d0450](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/12d0450a1bdc1520faa23c076a19f238923b9be8))
