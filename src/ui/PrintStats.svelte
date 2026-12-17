@@ -30,15 +30,10 @@
   const number = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
-  function elapsedClock(seconds: number) {
+  const padClock = (part: number) => String(part).padStart(2, '0');
+  function elapsedMinutes(seconds: number) {
     const minutes = Math.floor(seconds / 60);
-    const pad = (part: number) => String(part).padStart(2, '0');
-    return (
-      (minutes >= 60 ? Math.floor(minutes / 60) + ':' : '') +
-      pad(minutes % 60) +
-      ':' +
-      pad(seconds % 60)
-    );
+    return (minutes >= 60 ? Math.floor(minutes / 60) + ':' : '') + padClock(minutes % 60);
   }
   function coolingTracker() {
     const windowMs = 60_000;
@@ -307,9 +302,15 @@
         <dd id="elapsed-value" title="Time since the print started, synced with the printer">
           {#if !standby && !missing && elapsed !== null}<RollingNumber
               value={elapsed}
-              formatted={elapsedClock(elapsed)}
+              formatted={elapsedMinutes(elapsed)}
               easing="linear"
-            />{:else}—{/if}
+            /><span class="elapsed-seconds"
+              ><RollingNumber
+                value={elapsed}
+                formatted={':' + padClock(elapsed % 60)}
+                easing="linear"
+              /></span
+            >{:else}—{/if}
         </dd>
       </div>
       <div id="finish-stat" hidden={!showFinish}>
@@ -595,6 +596,13 @@
     color: #edf3f9;
     font-size: 12px;
     font-weight: 500;
+  }
+  #elapsed-value {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .elapsed-seconds {
+    font-size: 70%;
   }
   #stats #finish-value {
     overflow-wrap: anywhere;
