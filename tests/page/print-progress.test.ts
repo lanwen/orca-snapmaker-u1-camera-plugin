@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import {
   advance,
+  button,
+  click,
   element,
   field,
   lastActiveHeartbeat,
@@ -47,7 +49,7 @@ test('print statistics display incoming measurements while the camera is stopped
   assert.equal(lastActiveHeartbeat()?.playing, false);
 });
 
-test('elapsed time shows whole reported seconds without inventing a ticking clock', () => {
+test('elapsed time ticks between readings and resyncs to whole printer seconds', () => {
   selectPrinter();
   for (const [elapsed, clock] of [
     [0, '00:00'],
@@ -60,9 +62,39 @@ test('elapsed time shows whole reported seconds without inventing a ticking cloc
   ] as const) {
     publish({ generation: 1, stats: { ...metrics, elapsed } });
     assert.equal(field('elapsed-value').textContent, clock);
-    advance(1000);
-    assert.equal(field('elapsed-value').textContent, clock);
   }
+  assert.equal(visible(field('elapsed-value')), false);
+  publish({ generation: 1, stats: { ...metrics, phase: 'preparing', elapsed: 59.9 } });
+  advance(2000);
+  assert.equal(field('elapsed-value').textContent, '01:01');
+  publish({ generation: 1, stats: { ...metrics, state: 'paused', elapsed: 60 } });
+  assert.equal(field('elapsed-value').textContent, '01:00');
+  advance(2000);
+  assert.equal(field('elapsed-value').textContent, '01:02');
+  publish({ generation: 1, stats: { ...metrics, state: 'complete', elapsed: 63.9 } });
+  advance(2000);
+  assert.equal(field('elapsed-value').textContent, '01:03');
+});
+
+test('camera start and stop keep print estimates until status expires', () => {
+  selectPrinter();
+  publish({ generation: 1, stats: metrics });
+  const finish = field('finish-value').textContent;
+  for (const [action, generation] of [
+    ['play', 2],
+    ['stop', 3],
+  ] as const) {
+    click(button(action));
+    advance(1000);
+    publish({ type: 'target', target: 'Workshop printer', generation, playback_only: true });
+    assert.equal(visible(field('remaining-value')), true);
+    assert.equal(visible(field('finish-value')), true);
+    assert.equal(field('finish-value').textContent, finish);
+  }
+  advance(8000);
+  assert.equal(visible(field('remaining-value')), false);
+  assert.equal(visible(field('finish-value')), false);
+  assert.equal(visible(field('elapsed-value')), false);
 });
 
 test('preparation gives a dated after-time from the current slicer plan and no false percentage', () => {

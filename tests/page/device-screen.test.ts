@@ -73,7 +73,7 @@ test('screen visibility survives a stream change and resets for another printer'
     generation: 2,
     target: screenTarget,
     screen_generation,
-    stream_switch: true,
+    playback_only: true,
   });
   assert.ok(document.querySelector('#device-screen img'));
   click(element('#device-screen button[aria-label="Collapse printer screen"]'));

@@ -10,7 +10,7 @@ import time
 
 from device_screen import DeviceScreenMonitor
 from http_client import AccessDenied, CameraOperation, InvalidResponse, VideoClientLimit, camera_failure
-from printer import Printer
+from printer import PrintJob, Printer
 
 
 def log_diagnostic(message):
@@ -70,6 +70,8 @@ class Monitor:
         self.client_factory = client_factory
         self.condition = threading.Condition()
         self.target = None
+        self.job_target = None
+        self.job = PrintJob()
         self.generation = 0
         self.expires = 0
         self.light = None
@@ -82,7 +84,8 @@ class Monitor:
         self.thread = threading.Thread(target=self.run, name="U1 camera", daemon=True)
         self.thread.start()
 
-    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False):
+    def _update(self, target, enabled=None, playing=None, invalidate=False, mode=None, switch=False,
+                preserve_job=False):
         if self.closed:
             return
         target_changed = (invalidate or target != self.target
@@ -96,6 +99,10 @@ class Monitor:
             self.stream = StreamPhase.DISCOVER_VIDEO if mode == "webrtc" else StreamPhase.SNAPSHOTS
         if target_changed:
             self.light = None
+            resuming = self.target is None and target is not None and target == self.job_target
+            if not preserve_job and not resuming:
+                self.job_target = target
+                self.job = PrintJob()
         self.target = target
         if type(playing) is bool:
             self.playing = playing
@@ -111,8 +118,8 @@ class Monitor:
             message = {"type": "target", "target": target[0], "generation": self.generation}
             if self.playing:
                 message["mode"] = "webrtc" if self.stream is StreamPhase.DISCOVER_VIDEO else "snapshots"
-            if switch:
-                message["stream_switch"] = True
+            if not target_changed and (playback_changed or switch):
+                message["playback_only"] = True
             if screen is not None:
                 message["screen_generation"] = screen.generation if screen.target else None
             self.publish(message)
@@ -141,11 +148,11 @@ class Monitor:
                 and token.active == lease.current(lease.generation)
                 and (not token.active or time.monotonic() < token.expires))
 
-    def invalidate(self, token=None):
+    def invalidate(self, token=None, *, preserve_job=False):
         with self.condition:
             if self.closed or token is not None and not self._matches(token):
                 return None
-            self._update(None, invalidate=True)
+            self._update(None, invalidate=True, preserve_job=preserve_job)
             return SessionToken(self, self.generation, None,
                                 token.kind if token else "activity", False, 0)
 
@@ -267,6 +274,7 @@ class Monitor:
                     now = time.monotonic()
                     target = self.target if now < self.expires else None
                     selected_generation = self.generation
+                    job = self.job
                     playing = self.playing
                     if generation != selected_generation:
                         retry_at = 0
@@ -302,6 +310,7 @@ class Monitor:
                     if client is None:
                         generation = selected_generation
                         client = self.client_factory(*target)
+                        client.job = job
                         with self.condition:
                             self.client = client
                             if self.closed or generation != self.generation:

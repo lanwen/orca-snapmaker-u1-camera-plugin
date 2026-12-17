@@ -1,9 +1,11 @@
+import json
 import pytest
+from queue import Queue
 import threading
 import time
 from unittest.mock import Mock, patch
 
-from .support import estimate_status, plugin, send_activity
+from .support import Endpoint, estimate_status, plugin, send_activity
 
 
 class TestMetadataCache:
@@ -87,7 +89,7 @@ class TestMetadataCache:
         printer.status()
         printer.refresh_metadata()
         assert printer.status()['stats']['planned_total'] is None
-        printer.metadata_retry_at = 0
+        printer.job.metadata_retry_at = 0
         printer.http.file_metadata.return_value["size"] = 1000
         printer.status()
         printer.refresh_metadata()
@@ -130,6 +132,73 @@ class TestMetadataCache:
 
 
 class TestWorkerMetadata:
+    def test_playback_and_tab_changes_keep_estimates_for_the_current_print(self, http_endpoint, monkeypatch):
+        readings = Queue()
+        targets = []
+
+        def publish(message):
+            if "stats" in message:
+                readings.put(message)
+            elif message.get("type") == "target":
+                targets.append(message)
+
+        def set_status(status):
+            monkeypatch.setattr(Endpoint, "status_body", json.dumps({"result": {"status": status}}).encode())
+
+        status = estimate_status()
+        set_status(status)
+        metadata = {"slicer": "OrcaSlicer", "estimated_time": 2081, "size": 1000}
+        monkeypatch.setattr(Endpoint, "metadata_body", json.dumps({"result": metadata}).encode())
+
+        def read_status(generation):
+            while True:
+                message = readings.get(timeout=4)
+                if message["generation"] == generation:
+                    return message["stats"]
+
+        page = plugin.U1Page()
+        config = dict(page.get_default_config(), host=http_endpoint)
+        page.get_config = lambda: json.dumps(config)
+        page.post_message = publish
+
+        def activity(*, playing=False, active=True, generation=None):
+            page.on_message({"type": "activity", "active": active, "playing": playing,
+                             "generation": generation})
+            return targets[-1]["generation"]
+
+        try:
+            generation = activity()
+            assert read_status(generation)["remaining"] is None
+            expected = metadata["estimated_time"] * (1 - status["display_status"]["progress"])
+            assert read_status(generation)["remaining"] == pytest.approx(expected)
+
+            generation = activity(playing=True, generation=generation)
+            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            assert targets[-1]["playback_only"] is True
+
+            page.on_message({"type": "stream_mode", "generation": generation, "mode": "webrtc"})
+            assert targets[-1]["generation"] > generation
+            generation = targets[-1]["generation"]
+            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            assert targets[-1]["playback_only"] is True
+
+            generation = activity(generation=generation)
+            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            assert targets[-1]["playback_only"] is True
+
+            activity(active=False, generation=generation)
+            page.get_ui()
+            generation = activity()
+            assert read_status(generation)["remaining"] == pytest.approx(expected)
+
+            activity(active=False, generation=generation)
+            status["print_stats"]["total_duration"] = 1
+            set_status(status)
+            generation = activity()
+            assert read_status(generation)["remaining"] is None
+        finally:
+            page.on_unload()
+
     @pytest.mark.parametrize('failure', [
         pytest.param(False, id='metadata-available'),
         pytest.param(True, id='metadata-failure'),
@@ -205,7 +274,7 @@ class TestWorkerMetadata:
                 assert next_status.wait(0.5)
             assert time.monotonic() - started < 0.7
             assert printer.http.closed
-            assert printer.metadata is None
+            assert printer.job.metadata is None
             assert not any(m.get('failed') for m in messages)
         finally:
             monitor.close()

@@ -8,7 +8,7 @@ import math
 import re
 import time
 
-from http_client import HttpClient, LightCommand, ObjectQuery
+from http_client import NETWORK_TIMEOUT, HttpClient, LightCommand, ObjectQuery
 
 
 def nonnegative(value):
@@ -167,16 +167,73 @@ def print_metrics(status, metadata=None, *, slice_source=None):
             "hotend": status.get(name) or {} if match else {}}
 
 
+class PrintJob:
+    def __init__(self):
+        self.previous_run = None
+        self.observed_at = None
+        self.metadata = None
+        self.metadata_retry_at = 0
+        self.slice_metadata = {}
+        self.slice_mapping = None
+
+    def observe(self, status, *, reconnected):
+        stats = status.get("print_stats") or {}
+        sd = status.get("virtual_sdcard") or {}
+        state = stats.get("state")
+        active = state in ("printing", "paused")
+        filename = stats.get("filename")
+        run = (state, filename, nonnegative(stats.get("total_duration")),
+               nonnegative(sd.get("file_position")), nonnegative(sd.get("file_size")))
+        previous = self.previous_run
+        now = time.monotonic()
+        new_run = (previous is None or filename != previous[1] or run[4] != previous[4]
+                   or active and previous[0] not in ("printing", "paused")
+                   or any(run[i] is not None and previous[i] is not None and run[i] < previous[i]
+                          for i in (2, 3))
+                   or reconnected and (run[2] is None or previous[2] is None
+                                       or abs((run[2] - previous[2]) - (now - self.observed_at))
+                                       > NETWORK_TIMEOUT))
+        self.previous_run = run
+        self.observed_at = now
+        if new_run or not active:
+            self.metadata, self.metadata_retry_at = None, 0
+            self.slice_metadata, self.slice_mapping = {}, None
+        if active:
+            mapping = (status.get("print_task_config") or {}).get("extruder_map_table")
+            if isinstance(mapping, list) and mapping:
+                self.slice_mapping = mapping
+
+    def refresh_metadata(self, http):
+        run = self.previous_run
+        now = time.monotonic()
+        if (run is None or run[0] not in ("printing", "paused")
+                or not isinstance(run[1], str) or not run[1] or now < self.metadata_retry_at):
+            return
+        try:
+            metadata = http.file_metadata(run[1])
+        except Exception:
+            metadata = None
+        if http.closed or self.previous_run is not run:
+            return
+        self.metadata_retry_at = now + 30
+        self.metadata = None
+        if isinstance(metadata, dict):
+            size = nonnegative(metadata.get("size"))
+            if size is None or run[4] is None or size == run[4]:
+                self.metadata = metadata
+                if metadata.get("filament_name"):
+                    self.slice_metadata = metadata
+            else:
+                self.slice_metadata = {}
+
+
 class Printer:
     def __init__(self, address, api_key=""):
         self.http = HttpClient(address, api_key)
         self.last_hash = None
         self.frame_times = deque(maxlen=30)
-        self.previous_run = None
-        self.metadata = None
-        self.metadata_retry_at = 0
-        self.slice_metadata = {}
-        self.slice_mapping = None
+        self.job = PrintJob()
+        self.first_status = True
 
     def start_monitor(self):
         self.http.start_monitor()
@@ -223,51 +280,16 @@ class Printer:
                                          *(ObjectQuery(name, ("temperature", "target", "nozzle_diameter",
                                                               "state", "activating_move")) for name in
                                            ("extruder", "extruder1", "extruder2", "extruder3")))
-        stats = status.get("print_stats") or {}
-        sd = status.get("virtual_sdcard") or {}
-        state = stats.get("state")
-        active = state in ("printing", "paused")
-        filename = stats.get("filename")
-        run = (state, filename, nonnegative(stats.get("total_duration")),
-               nonnegative(sd.get("file_position")), nonnegative(sd.get("file_size")))
-        previous = self.previous_run
-        new_run = (previous is None or filename != previous[1] or run[4] != previous[4]
-                   or active and previous[0] not in ("printing", "paused")
-                   or any(run[i] is not None and previous[i] is not None and run[i] < previous[i]
-                          for i in (2, 3)))
-        self.previous_run = run
-        if new_run or not active:
-            self.metadata, self.metadata_retry_at = None, 0
-            self.slice_metadata, self.slice_mapping = {}, None
-        if active:
-            mapping = (status.get("print_task_config") or {}).get("extruder_map_table")
-            if isinstance(mapping, list) and mapping:
-                self.slice_mapping = mapping
+        self.job.observe(status, reconnected=self.first_status)
+        self.first_status = False
         led = status.get("led cavity_led", {}).get("color_data")
         return {"light": bool(led[0][3]) if led else None,
-                "stats": print_metrics(status, self.metadata, slice_source=(self.slice_metadata, self.slice_mapping))}
+                "stats": print_metrics(status, self.job.metadata,
+                                       slice_source=(self.job.slice_metadata, self.job.slice_mapping))}
 
     def refresh_metadata(self):
         """Fetch after publishing live status; use the cache on the next live query."""
-        run = self.previous_run
-        now = time.monotonic()
-        if (run is None or run[0] not in ("printing", "paused")
-                or not isinstance(run[1], str) or not run[1] or now < self.metadata_retry_at):
-            return
-        self.metadata_retry_at = now + 30
-        self.metadata = None
-        try:
-            metadata = self.http.file_metadata(run[1])
-            if isinstance(metadata, dict) and self.previous_run is run:
-                size = nonnegative(metadata.get("size"))
-                if size is None or run[4] is None or size == run[4]:
-                    self.metadata = metadata
-                    if metadata.get("filament_name"):
-                        self.slice_metadata = metadata
-                else:
-                    self.slice_metadata = {}
-        except Exception:
-            pass  # Optional metadata must not hide live printer status.
+        self.job.refresh_metadata(self.http)
 
     def set_light(self, enabled):
         self.http.set_light(LightCommand(enabled))

@@ -322,7 +322,7 @@ export class Camera {
         return;
       }
       const changed = this.generation !== data.generation || this.target !== data.target;
-      if (changed && !data.stream_switch) {
+      if (changed && (!data.playback_only || this.target !== data.target)) {
         this.resetStatus();
         this.videoAvailable = false;
       }

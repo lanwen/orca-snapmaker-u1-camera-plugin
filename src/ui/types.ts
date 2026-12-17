@@ -100,7 +100,7 @@ export interface HostMessage {
   sdp?: string;
   mode?: StreamMode;
   video_busy?: true;
-  stream_switch?: true;
+  playback_only?: true;
   screen_generation?: number | null;
   screen_view?: number;
   device_screen?: DeviceScreenUpdate | null;

@@ -273,7 +273,7 @@ function selectCameraMode(mode, videoBusy = false) {
   screenshotMode = mode;
   screenshotVideoStarted = mode === 'webrtc' ? performance.now() : null;
   const generation = ++screenshotGeneration;
-  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:true, mode});
+  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', playback_only:true, mode});
   if (mode === 'webrtc') screenshotHandler({type:'video_offer', generation, sdp:'v=0'});
   if (videoBusy) screenshotHandler({type:'stream_mode', generation, mode:'snapshots', video_busy:true});
 }

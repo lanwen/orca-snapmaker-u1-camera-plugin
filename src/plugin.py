@@ -82,15 +82,15 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
         log_diagnostic("Orca requested camera HTML")
         self.page_activity_seen = False
         self.reported_connection_sources.clear()
-        self.invalidate_connection()
+        self.invalidate_connection(preserve_job=True)
         return PAGE
 
-    def invalidate_connection(self):
+    def invalidate_connection(self, *, preserve_job=False):
         self.connection = None
         self.connection_revision += 1
         self.connection_diagnostic = None
         if self.monitor:
-            self.monitor.invalidate()
+            self.monitor.invalidate(preserve_job=preserve_job)
 
     def report_connection_failure(self, message):
         if self.connection_diagnostic != message and self.connection_diagnostics.report(message):
@@ -259,7 +259,7 @@ class U1Page(orca.pages.PagesPluginCapabilityBase):
             if token is None:
                 return
         if kind == "activity" and data.get("active") is not True:
-            self.invalidate_connection()
+            self.invalidate_connection(preserve_job=True)
             return
         if kind == "activity" and not self.page_activity_seen:
             log_diagnostic("Camera page sent activity")

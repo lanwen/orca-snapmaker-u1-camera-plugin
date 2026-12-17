@@ -226,7 +226,7 @@ class TestTarget:
         page.monitor = Mock(condition=threading.Condition(), target=None, generation=0)
         page.post_message = Mock()
         page.on_lifecycle_event(orca.LifecycleEvent.PresetSelected, types.SimpleNamespace(msg="printer"))
-        page.monitor.invalidate.assert_called_once_with()
+        page.monitor.invalidate.assert_called_once_with(preserve_job=False)
         page.post_message.assert_called_once_with({"type": "selection_changed"})
         page.monitor.reset_mock()
         page.on_lifecycle_event(orca.LifecycleEvent.PresetSelected, types.SimpleNamespace(msg="filament"))

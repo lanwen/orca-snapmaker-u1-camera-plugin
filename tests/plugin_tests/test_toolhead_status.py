@@ -155,7 +155,7 @@ class TestToolheadStatus:
         assert {'filament_vendor', 'filament_sub_type', 'extruder_map_table'}.issubset(fields)
         printer.http.file_metadata.return_value["size"] = 2000
         status["virtual_sdcard"]["file_size"] = 1000
-        printer.metadata_retry_at = 0
+        printer.job.metadata_retry_at = 0
         printer.status()
         printer.refresh_metadata()
         assert printer.status()['stats']['material_profile'] is None

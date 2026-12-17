@@ -17,22 +17,20 @@
   let {
     stats,
     receivedAt,
+    now,
     statusError = '',
     showFanIslands = true,
   }: {
     stats: PrintStats | null;
     receivedAt: number;
+    now?: number;
     statusError?: string;
     showFanIslands?: boolean;
   } = $props();
   const number = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
-  function elapsedClock(value: unknown) {
-    if (!number(value)) {
-      return '—';
-    }
-    const seconds = Math.floor(value);
+  function elapsedClock(seconds: number) {
     const minutes = Math.floor(seconds / 60);
     const pad = (part: number) => String(part).padStart(2, '0');
     return (
@@ -129,6 +127,13 @@
   const printState = $derived(preparing ? 'preparing' : (stats?.state ?? 'unavailable'));
   const printing = $derived(printState === 'printing');
   const activePrint = $derived(stats?.state === 'printing' || stats?.state === 'paused');
+  const elapsed = $derived(
+    number(stats?.elapsed)
+      ? Math.floor(
+          stats.elapsed + (activePrint ? Math.max(0, (now ?? receivedAt) - receivedAt) / 1000 : 0),
+        )
+      : null,
+  );
   const showEstimate = $derived(
     printing && stats?.phase === 'printing' && number(stats?.remaining),
   );
@@ -296,13 +301,13 @@
     >
       <span id="progress-fill" style:width={(indeterminate ? 100 : (progress ?? 0)) + '%'}></span>
     </div>
-    <dl class="stats-times" hidden={!number(stats?.elapsed) && !showFinish}>
-      <div hidden={!number(stats?.elapsed)}>
+    <dl class="stats-times" hidden={elapsed === null && !showFinish}>
+      <div hidden={elapsed === null}>
         <dt>Elapsed</dt>
-        <dd id="elapsed-value" title="Printer-reported elapsed time, to the second">
-          {#if !standby && !missing && number(stats?.elapsed)}<RollingNumber
-              value={stats.elapsed}
-              formatted={elapsedClock(stats.elapsed)}
+        <dd id="elapsed-value" title="Time since the print started, synced with the printer">
+          {#if !standby && !missing && elapsed !== null}<RollingNumber
+              value={elapsed}
+              formatted={elapsedClock(elapsed)}
               easing="linear"
             />{:else}—{/if}
         </dd>

@@ -81,7 +81,9 @@ Under the standard [U1 display fallback](https://github.com/Snapmaker/u1-klipper
 Only raw state `printing`, model phase `printing`, and a finite speed factor within 0.000001 of one permit `planned_total * (1 - display_progress)`.
 Paused jobs, speed overrides, missing inputs, and ambiguous source evidence have no finish forecast.
 The UI rounds plan and remaining durations up to minutes and anchors finish time to the received snapshot without animating a countdown.
-Elapsed time shows whole printer-reported seconds as `mm:ss` or `h:mm:ss`, refreshed with status rather than extrapolated locally.
+Elapsed time shows whole seconds as `mm:ss` or `h:mm:ss`.
+It ticks locally during active jobs, including pauses, and resyncs on each printer status update.
+Completed and stopped jobs display the final reading.
 The preparation bar uses a moving gradient without a percentage or accessibility value.
 It is orange while a reported heater is more than 2 °C below target and returns to blue when warm.
 Printing and finishing use a subtle blue highlight inside the filled portion of the bar; paused jobs retain an amber shimmer.
@@ -97,7 +99,8 @@ The next status update uses the refresh result.
 Filename or file-size changes, inactive-to-active transitions, and backwards clock or file-position movement clear cached metadata and fetch immediately.
 Pause/resume without a reset remains the same run.
 A failed or malformed refresh clears estimate metadata until the next bounded retry while live status remains usable.
-A fresh connection starts without cached metadata and can estimate immediately from an eligible mid-print snapshot.
+Camera start, stop, and mode changes keep the current printer status and job metadata while the camera connection restarts.
+When the camera tab returns, the first fresh status can use cached metadata if the printer, file, and elapsed clock still match the active job.
 A metadata size that differs from a known active-reader file size is rejected.
 Size and modified metadata do not prove content identity when an overwrite preserves the observed fields.
 This bounded inference cannot certify unknown firmware, manual progress commands, or derivative slicers.
