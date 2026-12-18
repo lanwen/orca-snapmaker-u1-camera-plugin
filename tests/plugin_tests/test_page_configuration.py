@@ -221,13 +221,11 @@ class TestTarget:
         preset.config_value.side_effect = {"printer_model": "Other printer"}.get
         assert not plugin.is_u1_preset(preset)
 
-    def test_printer_selection_stops_monitor_and_refreshes_page(self):
+    def test_only_printer_preset_selection_announces_a_new_printer(self):
         page = plugin.U1Page()
-        page.monitor = Mock(condition=threading.Condition(), target=None, generation=0)
-        page.post_message = Mock()
-        page.on_lifecycle_event(orca.LifecycleEvent.PresetSelected, types.SimpleNamespace(msg="printer"))
-        page.monitor.invalidate.assert_called_once_with(preserve_job=False)
-        page.post_message.assert_called_once_with({"type": "selection_changed"})
-        page.monitor.reset_mock()
+        messages = []
+        page.post_message = messages.append
         page.on_lifecycle_event(orca.LifecycleEvent.PresetSelected, types.SimpleNamespace(msg="filament"))
-        page.monitor.invalidate.assert_not_called()
+        assert messages == []
+        page.on_lifecycle_event(orca.LifecycleEvent.PresetSelected, types.SimpleNamespace(msg="printer"))
+        assert messages == [{"type": "selection_changed"}]

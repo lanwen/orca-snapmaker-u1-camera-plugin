@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PrintStats } from './types';
+  import type { PrintStats, PrintStatusIndicator } from './types';
 
   let {
     stats,
@@ -10,7 +10,7 @@
     stats: PrintStats | null;
     fallback?: string;
     id: string;
-    indicator?: 'pulse' | 'warning';
+    indicator?: PrintStatusIndicator;
   } = $props();
   const labels: Record<string, string> = {
     printing: 'Printing', // Active model printing.

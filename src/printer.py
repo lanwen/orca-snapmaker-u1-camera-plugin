@@ -3,12 +3,16 @@
 import base64
 from collections import deque
 import csv
+from dataclasses import dataclass, replace
 import hashlib
 import math
 import re
 import time
 
-from http_client import NETWORK_TIMEOUT, HttpClient, LightCommand, ObjectQuery
+from http_client import HttpClient, LightCommand, ObjectQuery
+
+
+RECONNECT_ELAPSED_TOLERANCE = 10
 
 
 def nonnegative(value):
@@ -167,11 +171,44 @@ def print_metrics(status, metadata=None, *, slice_source=None):
             "hotend": status.get(name) or {} if match else {}}
 
 
+@dataclass(frozen=True)
+class PrintRun:
+    state: str | None
+    filename: str | None
+    elapsed: int | float | None
+    file_position: int | float | None
+    file_size: int | float | None
+    observed_at: float
+
+    @property
+    def active(self):
+        return self.state in ("printing", "paused")
+
+    def matches_metadata(self, metadata):
+        size = nonnegative(metadata.get("size"))
+        return size is None or self.file_size is None or size == self.file_size
+
+    def follows(self, previous, *, reconnected):
+        if self.filename != previous.filename or self.active and not previous.active:
+            return False
+        if self.file_size is not None and previous.file_size is not None and self.file_size != previous.file_size:
+            return False
+        if (self.file_position is not None and previous.file_position is not None
+                and self.file_position < previous.file_position):
+            return False
+        if self.elapsed is None or previous.elapsed is None:
+            return not reconnected
+        elapsed_change = self.elapsed - previous.elapsed
+        return elapsed_change >= 0 and (
+            not reconnected
+            or abs(elapsed_change - (self.observed_at - previous.observed_at)) <= RECONNECT_ELAPSED_TOLERANCE
+        )
+
+
 class PrintJob:
     def __init__(self):
         self.id = 0
         self.previous_run = None
-        self.observed_at = None
         self.metadata = None
         self.metadata_retry_at = 0
         self.slice_metadata = {}
@@ -180,28 +217,23 @@ class PrintJob:
     def observe(self, status, *, reconnected):
         stats = status.get("print_stats") or {}
         sd = status.get("virtual_sdcard") or {}
-        state = stats.get("state")
-        active = state in ("printing", "paused")
-        filename = stats.get("filename")
-        run = (state, filename, nonnegative(stats.get("total_duration")),
-               nonnegative(sd.get("file_position")), nonnegative(sd.get("file_size")))
+        run = PrintRun(stats.get("state"), stats.get("filename"), nonnegative(stats.get("total_duration")),
+                       nonnegative(sd.get("file_position")), nonnegative(sd.get("file_size")), time.monotonic())
         previous = self.previous_run
-        now = time.monotonic()
-        new_run = (previous is None or filename != previous[1] or run[4] != previous[4]
-                   or active and previous[0] not in ("printing", "paused")
-                   or any(run[i] is not None and previous[i] is not None and run[i] < previous[i]
-                          for i in (2, 3))
-                   or reconnected and (run[2] is None or previous[2] is None
-                                       or abs((run[2] - previous[2]) - (now - self.observed_at))
-                                       > NETWORK_TIMEOUT))
+        new_run = previous is None or not run.follows(previous, reconnected=reconnected)
+        if not new_run and run.file_size is None:
+            run = replace(run, file_size=previous.file_size)
         self.previous_run = run
-        self.observed_at = now
         if new_run:
             self.id += 1
-        if new_run or not active:
+        if new_run or not run.active:
             self.metadata, self.metadata_retry_at = None, 0
             self.slice_metadata, self.slice_mapping = {}, None
-        if active:
+        if run.active:
+            if self.metadata is not None and not run.matches_metadata(self.metadata):
+                self.metadata, self.metadata_retry_at = None, 0
+            if not run.matches_metadata(self.slice_metadata):
+                self.slice_metadata, self.metadata_retry_at = {}, 0
             mapping = (status.get("print_task_config") or {}).get("extruder_map_table")
             if isinstance(mapping, list) and mapping:
                 self.slice_mapping = mapping
@@ -209,11 +241,11 @@ class PrintJob:
     def refresh_metadata(self, http):
         run = self.previous_run
         now = time.monotonic()
-        if (run is None or run[0] not in ("printing", "paused")
-                or not isinstance(run[1], str) or not run[1] or now < self.metadata_retry_at):
+        if (run is None or not run.active or not isinstance(run.filename, str) or not run.filename
+                or now < self.metadata_retry_at):
             return
         try:
-            metadata = http.file_metadata(run[1])
+            metadata = http.file_metadata(run.filename)
         except Exception:
             metadata = None
         if http.closed or self.previous_run is not run:
@@ -221,8 +253,7 @@ class PrintJob:
         self.metadata_retry_at = now + 30
         self.metadata = None
         if isinstance(metadata, dict):
-            size = nonnegative(metadata.get("size"))
-            if size is None or run[4] is None or size == run[4]:
+            if run.matches_metadata(metadata):
                 self.metadata = metadata
                 if metadata.get("filament_name"):
                     self.slice_metadata = metadata

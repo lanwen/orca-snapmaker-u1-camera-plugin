@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import {
   advance,
-  button,
-  click,
   element,
   field,
   lastActiveHeartbeat,
@@ -112,27 +110,6 @@ test('elapsed time corrects sustained drift at a tick and starts fresh for a new
   assert.equal(clock(), '00:00');
   advance(1000);
   assert.equal(clock(), '00:01');
-});
-
-test('camera start and stop keep print estimates until status expires', () => {
-  selectPrinter();
-  publish({ generation: 1, stats: metrics });
-  const finish = field('finish-value').textContent;
-  for (const [action, generation] of [
-    ['play', 2],
-    ['stop', 3],
-  ] as const) {
-    click(button(action));
-    advance(1000);
-    publish({ type: 'target', target: 'Workshop printer', generation, playback_only: true });
-    assert.equal(visible(field('remaining-value')), true);
-    assert.equal(visible(field('finish-value')), true);
-    assert.equal(field('finish-value').textContent, finish);
-  }
-  advance(8000);
-  assert.equal(visible(field('remaining-value')), false);
-  assert.equal(visible(field('finish-value')), false);
-  assert.equal(visible(field('elapsed-value')), false);
 });
 
 test('preparation gives a dated after-time from the current slicer plan and no false percentage', () => {

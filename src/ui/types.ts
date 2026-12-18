@@ -8,6 +8,10 @@ export const StatusDelivery = {
 
 export type StatusDelivery = (typeof StatusDelivery)[keyof typeof StatusDelivery];
 
+export type PrintStatusIndicator =
+  | 'pulse' // The last reading is shown during the first ten seconds of a timeout.
+  | 'warning'; // The last reading is shown during the final ten seconds of a timeout.
+
 export const StreamState = {
   Live: 'live', // Fresh frames are arriving and the FPS can be displayed.
   Waiting: 'waiting', // Playback is connecting or has been interrupted for at most five seconds.

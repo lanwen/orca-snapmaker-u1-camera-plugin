@@ -6,7 +6,7 @@ import { PlaybackState } from './playback/strategy';
 import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
 import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
-import type { HostMessage, OrcaBridge, PrintStats } from './types';
+import type { HostMessage, OrcaBridge, PrintStats, PrintStatusIndicator } from './types';
 
 type CameraIssue = { message: string; code?: string };
 
@@ -76,7 +76,7 @@ export class Camera {
   pauseObservedAt = $state<number | null>(null);
   private active = $state(false);
   private hasStatus = $derived(this.stats !== null && this.stats.state !== 'unavailable');
-  statusIndicator = $derived<'pulse' | 'warning' | undefined>(
+  statusIndicator = $derived<PrintStatusIndicator | undefined>(
     this.hasStatus && this.statusInterruptedAt !== null
       ? this.now - this.statusInterruptedAt < timeoutPulseMs
         ? 'pulse'

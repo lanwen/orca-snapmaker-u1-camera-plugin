@@ -100,11 +100,13 @@ Reduced-motion mode keeps all gradients still.
 Metadata refreshes at most every 30 seconds, including successful entries, to observe updated metadata.
 The status update that triggers a refresh can still use validated metadata for the current run.
 The next status update uses the refresh result.
-Filename or file-size changes, inactive-to-active transitions, and backwards clock or file-position movement clear cached metadata and fetch immediately.
+Filename or confirmed file-size changes, inactive-to-active transitions, and backwards clock or file-position movement clear cached metadata and fetch immediately.
+A status update that omits the file size keeps the last known size for the same job.
 Pause/resume without a reset remains the same run.
 A failed or malformed refresh clears estimate metadata until the next bounded retry while live status remains usable.
 Camera start, stop, and mode changes keep the current printer status and job metadata while the camera connection restarts.
 When the camera tab returns, the first fresh status can use cached metadata if the printer, file, and elapsed clock still match the active job.
+The elapsed clock can differ by up to ten seconds on reconnect without dropping the estimate.
 A metadata size that differs from a known active-reader file size is rejected.
 Size and modified metadata do not prove content identity when an overwrite preserves the observed fields.
 This bounded inference cannot certify unknown firmware, manual progress commands, or derivative slicers.

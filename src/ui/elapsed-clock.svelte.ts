@@ -47,6 +47,6 @@ export class ElapsedClock {
     }
     const passed = performance.now() - anchor.at;
     this.seconds = Math.max(0, Math.floor(anchor.elapsed) + Math.floor(passed / 1000));
-    this.timer = window.setTimeout(this.tick, Math.ceil(1000 - (passed % 1000)));
+    this.timer = window.setTimeout(this.tick, 1000);
   };
 }

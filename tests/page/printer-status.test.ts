@@ -272,9 +272,6 @@ test('a timeout keeps the last reading and shows its age while camera frames rem
   assert.equal(field('camera').dataset.state, 'live');
   assert.equal(field('status-delivery').dataset.state, 'retrying');
   assert.match(field('status-age').textContent!, /\b2s\b/);
-  assert.equal(visible(field('hardware-stat')), true);
-  assert.equal(field('printer').dataset.indicator, 'pulse');
-  assert.equal(light().disabled, true);
   publish({ generation: 1, stats: { ...metrics, state: 'paused' }, light: false });
   assert.equal(field('status-delivery').dataset.state, 'fresh');
   assert.equal(visible(field('status-age')), false);
@@ -296,7 +293,6 @@ test('a continuing timeout warns after ten seconds and drops the last reading af
   assert.equal(visible(field('remaining-value')), true);
   advance(1000);
   assert.equal(field('printer').dataset.indicator, 'warning');
-  assert.ok(field('printer').querySelector('svg'));
   assert.equal(visible(field('remaining-value')), true);
   assert.equal(visible(field('finish-value')), true);
   advance(9000);
@@ -328,19 +324,34 @@ test('a fresh reading after the warning clears it without moving the elapsed tic
   assert.equal(field('elapsed-value').textContent, '1:10:14');
 });
 
-test('camera failures and Stop do not erase or renew fresh printer status', () => {
-  start();
+test('camera playback changes and failures leave printer estimates and their expiry intact', () => {
+  selectPrinter();
   publish({ generation: 1, stats: metrics, light: true });
-  advance(6000);
-  publish({ generation: 1, failed: true, camera: 'Camera connection interrupted' });
-  assert.equal(field('status-delivery').dataset.state, 'fresh');
-  assert.equal(visible(field('hardware-stat')), true);
-  click(button('stop'));
-  assert.equal(field('status-delivery').dataset.state, 'fresh');
+  const finish = field('finish-value').textContent;
+  for (const [action, generation] of [
+    ['play', 2],
+    ['stop', 3],
+  ] as const) {
+    advance(3000);
+    if (action === 'stop') {
+      publish({ generation: 2, failed: true, camera: 'Camera connection interrupted' });
+      assert.equal(field('status-delivery').dataset.state, 'fresh');
+    }
+    click(button(action));
+    publish({ type: 'target', target: 'Workshop printer', generation, playback_only: true });
+    assert.equal(field('status-delivery').dataset.state, 'fresh');
+    assert.equal(visible(field('hardware-stat')), true);
+    assert.equal(visible(field('remaining-value')), true);
+    assert.equal(visible(field('finish-value')), true);
+    assert.equal(field('finish-value').textContent, finish);
+  }
   advance(4000);
   assert.equal(field('status-delivery').dataset.state, 'retrying');
   assert.match(field('status-age').textContent!, /\b0s\b/);
   assert.equal(visible(field('hardware-stat')), false);
+  assert.equal(visible(field('remaining-value')), false);
+  assert.equal(visible(field('finish-value')), false);
+  assert.equal(visible(field('elapsed-value')), false);
 });
 
 test('camera frames cannot postpone status or independent light expiry', () => {

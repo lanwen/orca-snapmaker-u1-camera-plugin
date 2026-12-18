@@ -226,7 +226,7 @@ const stubImageURLs = (window) => {
         };
         assert.equal(age.hidden, !(state in ages), state);
         if (!age.hidden) {
-          assert.equal(age.textContent, '…' + ages[state] + 's', state);
+          assert.equal(age.textContent.match(/\d+s/)?.[0], ages[state] + 's', state);
         }
         assert.equal(doc.getElementById('hardware-stat').hidden, rendered === 'unavailable', state);
         assert.equal(

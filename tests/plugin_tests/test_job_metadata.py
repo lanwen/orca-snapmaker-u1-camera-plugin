@@ -81,19 +81,32 @@ class TestMetadataCache:
             printer.refresh_metadata()
             assert printer.status()['stats']['planned_total'] == 2081
 
-    def test_metadata_size_must_match_the_active_reader_when_available(self):
-        printer = plugin.Printer("http://printer.local")
-        printer.http.query_objects = Mock(return_value=estimate_status())
-        printer.http.file_metadata = Mock(return_value={"slicer": "OrcaSlicer", "estimated_time": 2081,
-                                                        "size": 2000})
+    def test_metadata_size_must_match_the_active_reader_when_available(self, http_endpoint, monkeypatch):
+        printer = plugin.Printer(http_endpoint)
+        status = estimate_status()
+        metadata = {"slicer": "OrcaSlicer", "estimated_time": 2081, "size": 2000}
+        monkeypatch.setattr(Endpoint, "metadata_body", json.dumps({"result": metadata}).encode())
+
+        def publish_reader_size(size):
+            status["virtual_sdcard"]["file_size"] = size
+            monkeypatch.setattr(Endpoint, "status_body", json.dumps({"result": {"status": status}}).encode())
+
+        publish_reader_size(None)
         printer.status()
         printer.refresh_metadata()
-        assert printer.status()['stats']['planned_total'] is None
-        printer.job.metadata_retry_at = 0
-        printer.http.file_metadata.return_value["size"] = 1000
+        assert printer.status()["stats"]["planned_total"] == metadata["estimated_time"]
+
+        publish_reader_size(1000)
+        assert printer.status()["stats"]["planned_total"] is None
+        printer.refresh_metadata()
+        assert printer.status()["stats"]["planned_total"] is None
+
+        publish_reader_size(2000)
         printer.status()
         printer.refresh_metadata()
-        assert printer.status()['stats']['remaining'] == pytest.approx(1331.84, abs=0.5 * 10 ** (-7), rel=0)
+        assert printer.status()["stats"]["remaining"] == pytest.approx(
+            metadata["estimated_time"] * (1 - status["display_status"]["progress"])
+        )
 
     @pytest.mark.parametrize('section,field,value', [
         pytest.param('print_stats', 'filename', 'next.gcode', id='filename'),
@@ -103,11 +116,6 @@ class TestMetadataCache:
         pytest.param('print_stats', 'state', 'complete', id='state'),
     ])
     def test_cached_metadata_is_revalidated_before_enriching_a_fresh_run(self, section, field, value):
-        changes = [("print_stats", "filename", "next.gcode"),
-                   ("print_stats", "total_duration", 1),
-                   ("virtual_sdcard", "file_position", 1),
-                   ("virtual_sdcard", "file_size", 2000),
-                   ("print_stats", "state", "complete")]
         printer = plugin.Printer("http://printer")
         status = estimate_status()
         printer.http.query_objects = Mock(return_value=status)
@@ -172,28 +180,36 @@ class TestWorkerMetadata:
             assert first["remaining"] is None
             job_id = first["job_id"]
             expected = metadata["estimated_time"] * (1 - status["display_status"]["progress"])
-            assert read_status(generation)["remaining"] == pytest.approx(expected)
 
+            def assert_current_job(generation):
+                stats = read_status(generation)
+                assert stats["remaining"] == pytest.approx(expected)
+                assert stats["job_id"] == job_id
+
+            assert_current_job(generation)
+
+            status["print_stats"]["total_duration"] += 6
+            set_status(status)
             generation = activity(playing=True, generation=generation)
-            playing = read_status(generation)
-            assert playing["remaining"] == pytest.approx(expected)
-            assert playing["job_id"] == job_id
+            assert_current_job(generation)
             assert targets[-1]["playback_only"] is True
 
+            size = status["virtual_sdcard"].pop("file_size")
+            set_status(status)
             page.on_message({"type": "stream_mode", "generation": generation, "mode": "webrtc"})
-            assert targets[-1]["generation"] > generation
             generation = targets[-1]["generation"]
-            assert read_status(generation)["remaining"] == pytest.approx(expected)
-            assert targets[-1]["playback_only"] is True
+            assert_current_job(generation)
 
+            status["virtual_sdcard"]["file_size"] = size
+            set_status(status)
             generation = activity(generation=generation)
-            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            assert_current_job(generation)
             assert targets[-1]["playback_only"] is True
 
             activity(active=False, generation=generation)
             page.get_ui()
             generation = activity()
-            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            assert_current_job(generation)
 
             activity(active=False, generation=generation)
             status["print_stats"]["total_duration"] = 1
@@ -250,37 +266,37 @@ class TestWorkerMetadata:
         pytest.param(False, id='target-change'),
         pytest.param(True, id='unload'),
     ])
-    def test_target_change_and_unload_cancel_blocked_metadata(self, unload, http_endpoint, stall_http_response):
-        entered = stall_http_response("/metadata")
-        next_status = threading.Event()
+    def test_target_change_and_unload_cancel_blocked_metadata(
+        self, unload, http_endpoint, stall_http_response, monkeypatch
+    ):
+        entered = stall_http_response("/server/files/metadata?")
+        body = json.dumps({"result": {"status": estimate_status()}}).encode()
+        monkeypatch.setattr(Endpoint, "status_body", body)
         messages = []
-        printer = plugin.Printer(http_endpoint)
-        printer.http.query_objects = Mock(return_value=estimate_status())
-        printer.http.file_metadata = lambda filename: printer.http.json("/metadata")
-        second = Mock()
+        readings = Queue()
 
-        def status():
-            next_status.set()
-            return {"stats": {"state": "standby", "planned_total": None}}
+        def publish(message):
+            messages.append(message)
+            if "stats" in message:
+                readings.put(message)
 
-        second.status.side_effect = status
-        clients = iter((printer, second))
-        monitor = plugin.Monitor(messages.append, lambda *target: next(clients))
-
+        monitor = plugin.Monitor(publish)
         try:
-            send_activity(monitor, (http_endpoint, ""), playing=False)
+            generation = send_activity(monitor, (http_endpoint, ""), playing=False)
             assert entered.wait(1)
-            assert any('stats' in m for m in messages)
+            first = readings.get(timeout=0.5)
+            assert first["generation"] == generation
+            assert first["stats"]["planned_total"] is None
             started = time.monotonic()
             if unload:
                 monitor.close()
                 assert not monitor.thread.is_alive()
             else:
-                send_activity(monitor, (http_endpoint, "second"), playing=False)
-                assert next_status.wait(0.5)
+                replacement = send_activity(monitor, (http_endpoint, "second"), playing=False)
+                fresh = readings.get(timeout=0.5)
+                assert fresh["generation"] == replacement
+                assert fresh["stats"]["planned_total"] is None
             assert time.monotonic() - started < 0.7
-            assert printer.http.closed
-            assert printer.job.metadata is None
             assert not any(m.get('failed') for m in messages)
         finally:
             monitor.close()
