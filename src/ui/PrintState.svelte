@@ -1,11 +1,17 @@
 <script lang="ts">
-  import type { PrintStats } from './types';
+  import type { PrintStats, PrintStatusIndicator } from './types';
 
   let {
     stats,
     fallback = '',
     id,
-  }: { stats: PrintStats | null; fallback?: string; id: string } = $props();
+    indicator,
+  }: {
+    stats: PrintStats | null;
+    fallback?: string;
+    id: string;
+    indicator?: PrintStatusIndicator;
+  } = $props();
   const labels: Record<string, string> = {
     printing: 'Printing', // Active model printing.
     preparing: 'Preparing', // Layer zero, including heating and purge.
@@ -28,7 +34,17 @@
   );
 </script>
 
-<span {id} data-state={state} hidden={!label}>{label}</span>
+<span {id} data-state={state} data-indicator={indicator} hidden={!label}
+  >{#if indicator === 'warning'}<svg viewBox="0 0 12 12" aria-hidden="true">
+      <path
+        d="M6 1.5 11 10H1Z M6 4.5v2 M6 8.3v.2"
+        fill="none"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>{/if}{label}</span
+>
 
 <style>
   span {
@@ -62,5 +78,28 @@
   }
   [data-state='error']::before {
     background: #ff9999;
+  }
+  [data-indicator='pulse']::before {
+    animation: status-pulse 3s ease-in-out infinite;
+  }
+  [data-indicator='warning']::before {
+    display: none;
+  }
+  svg {
+    width: 9px;
+    height: 9px;
+    margin-inline: -2px;
+    color: #f1c675;
+  }
+  @keyframes status-pulse {
+    50% {
+      opacity: 0.3;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-indicator='pulse']::before {
+      animation: none;
+      background: #f1c675;
+    }
   }
 </style>

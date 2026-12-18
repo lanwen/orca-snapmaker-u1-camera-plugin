@@ -3,6 +3,7 @@ import type { HostMessage } from './types';
 // Offline bridge for the Vite preview. The plugin entry never imports this file.
 let receive: (message: HostMessage) => void;
 let light = true;
+const startedAt = performance.now();
 const image =
   'data:image/svg+xml;base64,' +
   btoa(
@@ -35,7 +36,7 @@ window.orca = {
           progress: 0.42,
           current_layer: 36,
           total_layer: 86,
-          elapsed: 2160,
+          elapsed: 2160 + (performance.now() - startedAt) / 1000,
           remaining: 3000,
           tool: 3,
           layer_height: 0.2,

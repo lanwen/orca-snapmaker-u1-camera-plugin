@@ -8,6 +8,10 @@ export const StatusDelivery = {
 
 export type StatusDelivery = (typeof StatusDelivery)[keyof typeof StatusDelivery];
 
+export type PrintStatusIndicator =
+  | 'pulse' // The last reading is shown during the first ten seconds of a timeout.
+  | 'warning'; // The last reading is shown during the final ten seconds of a timeout.
+
 export const StreamState = {
   Live: 'live', // Fresh frames are arriving and the FPS can be displayed.
   Waiting: 'waiting', // Playback is connecting or has been interrupted for at most five seconds.
@@ -55,6 +59,7 @@ export interface PrintStats {
   aux_fan?: Fan;
   part_fan?: Fan;
   state: string;
+  job_id?: number;
   progress?: number;
   current_layer?: number;
   total_layer?: number;
@@ -100,7 +105,7 @@ export interface HostMessage {
   sdp?: string;
   mode?: StreamMode;
   video_busy?: true;
-  stream_switch?: true;
+  playback_only?: true;
   screen_generation?: number | null;
   screen_view?: number;
   device_screen?: DeviceScreenUpdate | null;

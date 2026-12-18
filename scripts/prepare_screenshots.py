@@ -32,7 +32,9 @@ PREVIEW_LABELS = {
     "standby-no-nozzle": "Standby without nozzle temperature",  # No toolhead reports a current reading.
     "unavailable": "Status unavailable",  # Missing printer status, independent of the camera.
     "status-waiting": "Waiting for status",  # Video before the first printer reading.
-    "status-retrying": "Status retry after success",  # Elapsed time in the current failed-status interruption.
+    "status-retrying": "Status retry after timeout",  # Keep the last reading and pulse its status dot.
+    "status-warning": "Status timeout warning",  # Keep the last reading and show a warning icon.
+    "status-timeout": "Status timeout expired",  # Replace the last reading after sustained timeouts.
     "status-no-success": "Status retry before success",  # First failed status starts an interruption timer.
     "status-expired": "Status expired",  # Video continues after measurements expire.
     "status-recovered": "Status recovered",  # Successful delivery after an interruption.
@@ -135,8 +137,10 @@ def screenshot_page(camera=None):
                            "hotend": {"temperature": 25, "target": 0}}
     fixtures["standby-no-nozzle"] = dict(fixtures["standby"], hotend={})
     fixtures["unavailable"] = {"state": "unavailable"}
-    for state in ("status-waiting", "status-retrying", "status-no-success", "status-expired"):
-        fixtures[state] = {"state": "unavailable"}
+    for state in ("status-waiting", "status-retrying", "status-warning", "status-timeout",
+                  "status-no-success", "status-expired"):
+        fixtures[state] = (dict(fixtures["printing"]) if state in ("status-retrying", "status-warning")
+                           else {"state": "unavailable"})
     fixtures["status-recovered"] = dict(fixtures["printing"])
     fixtures["phase-unknown"] = dict(fixtures["printing"], phase="unknown", progress=.09, current_layer=None,
                                      remaining=None)
@@ -200,6 +204,7 @@ function stateFromHash() {
 let screenshotState = rememberPreviewState ? stateFromHash() : defaultScreenshotState;
 let screenshotHandler, screenshotLight = true;
 let screenshotAppliedState, screenshotGeneration = 0;
+let screenshotJobStarted = performance.now();
 let screenshotSample, screenshotSuspended = false;
 let screenshotPlaying = false, screenshotMode;
 const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots', 'camera-busy': 'snapshots'};
@@ -273,7 +278,7 @@ function selectCameraMode(mode, videoBusy = false) {
   screenshotMode = mode;
   screenshotVideoStarted = mode === 'webrtc' ? performance.now() : null;
   const generation = ++screenshotGeneration;
-  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', stream_switch:true, mode});
+  screenshotHandler({type:'target', generation, target:'Workshop · Snapmaker U1', playback_only:true, mode});
   if (mode === 'webrtc') screenshotHandler({type:'video_offer', generation, sdp:'v=0'});
   if (videoBusy) screenshotHandler({type:'stream_mode', generation, mode:'snapshots', video_busy:true});
 }
@@ -290,6 +295,7 @@ function publishScreenshot() {
     screenVisible = false;
     screenView = 0;
     screenshotAppliedState = screenshotState;
+    screenshotJobStarted = performance.now();
     screenshotGeneration++;
   }
   if (cameraMode && screenshotPlaying && !screenshotMode) {
@@ -330,13 +336,14 @@ function publishScreenshot() {
     screenshotHandler({type:'stream_mode', generation, mode:'snapshots'});
   }
   const statusPreview = screenshotState.startsWith('status-');
-  if (changed && ['status-retrying', 'status-expired', 'status-recovered', 'paused-observed'].includes(screenshotState)) {
+  const timeoutAge = {'status-retrying':4000, 'status-warning':12000, 'status-timeout':22000}[screenshotState];
+  if (changed && (timeoutAge || ['status-expired', 'status-recovered', 'paused-observed'].includes(screenshotState))) {
     screenshotHandler({generation, stats:screenshotFixtures.printing, light:true});
   }
-  if (changed && ['unavailable', 'status-retrying', 'status-no-success', 'status-recovered'].includes(screenshotState)) {
-    screenshotOffset = ['status-retrying', 'status-recovered'].includes(screenshotState) ? 3000 : 0;
+  if (changed && (timeoutAge || ['unavailable', 'status-no-success', 'status-recovered'].includes(screenshotState))) {
+    screenshotOffset = timeoutAge || screenshotState === 'status-recovered' ? 3000 : 0;
     screenshotHandler({generation, stats:null, status_error:'timeout', light:null});
-    screenshotOffset += 12000;
+    screenshotOffset += timeoutAge ?? 12000;
   }
   if (changed && screenshotState === 'status-expired') screenshotOffset = 22000;
   if (changed && screenshotState === 'paused-observed') {
@@ -346,10 +353,15 @@ function publishScreenshot() {
     }
     screenshotOffset = 15000;
   }
+  const sample = screenshotSample ?? screenshotFixtures[screenshotState];
+  const stats = !screenshotSample && typeof sample?.elapsed === 'number' &&
+    (sample.state === 'printing' || sample.state === 'paused')
+    ? {...sample, elapsed:sample.elapsed + (performance.now() - screenshotJobStarted) / 1000}
+    : sample;
   screenshotHandler({generation,
     ...(!statusPreview || screenshotState === 'status-recovered' ? {light:offline ? null : screenshotLight} : {}), light_error:screenshotState === 'light-error' ? 'Could not change light — try again' : '',
-    ...(!statusPreview || screenshotState === 'status-recovered' ? {stats:screenshotSample ?? screenshotFixtures[screenshotState]} : {}),
-    ...(['unavailable', 'status-retrying', 'status-no-success'].includes(screenshotState) ? {stats:null, status_error:'timeout', light:null} : {}),
+    ...(!statusPreview || screenshotState === 'status-recovered' ? {stats} : {}),
+    ...(timeoutAge || ['unavailable', 'status-no-success'].includes(screenshotState) ? {stats:null, status_error:'timeout', light:null} : {}),
     image:!needsImage || offline || screenshotMode === 'webrtc' || screenshotState === 'connecting' || (interrupted && !changed) ? undefined : screenshotImage, fps:4.4, frozen:false});
   if (changed && screenshotState === 'status-expired') queueMicrotask(() => window.dispatchEvent(new Event('pageshow')));
   if (offline) {

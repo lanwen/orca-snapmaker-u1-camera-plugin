@@ -297,7 +297,7 @@ class TestHeartbeat:
         generation = connected.monitor.generation
         switch = {"type": "stream_mode"}
         connected.page.on_message(dict(switch, generation=generation, mode="webrtc"))
-        assert connected.targets[-1]["stream_switch"] is True
+        assert connected.targets[-1]["playback_only"] is True
         assert connected.targets[-1]["mode"] == "webrtc"
         assert connected.monitor.generation > generation
         connected.page.on_message(dict(switch, generation=generation, mode="snapshots"))

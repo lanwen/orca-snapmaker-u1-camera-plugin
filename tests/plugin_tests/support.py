@@ -25,6 +25,7 @@ class Endpoint(BaseHTTPRequestHandler):
     payloads = []
     status_code = 200
     status_body = None
+    metadata_body = None
     webcams = []
     stalled_response = None
 
@@ -48,7 +49,9 @@ class Endpoint(BaseHTTPRequestHandler):
             self.send_header("Location", "http://example.com")
         self.send_header("Last-Modified", self.modified)
         self.end_headers()
-        if self.path.startswith("/server/files"):
+        if self.path.startswith("/server/files/metadata?") and self.metadata_body is not None:
+            self.wfile.write(self.metadata_body)
+        elif self.path.startswith("/server/files"):
             self.wfile.write(b"\xff\xd8test-jpeg")
         elif self.path == "/large":
             self.wfile.write(b"123456")

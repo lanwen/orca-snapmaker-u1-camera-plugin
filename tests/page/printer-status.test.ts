@@ -251,7 +251,7 @@ test('a failed first status shows interruption time without inventing prior succ
   assert.equal(light().disabled, true);
 });
 
-test('status interruption shows only its interruption age while camera frames remain live', () => {
+test('a timeout keeps the last reading and shows its age while camera frames remain live', () => {
   start();
   publish({ generation: 1, stats: { ...metrics, psu_fan: { speed: 0.6 } }, light: true });
   assert.equal(field('status-delivery').dataset.state, 'fresh');
@@ -260,10 +260,11 @@ test('status interruption shows only its interruption age while camera frames re
   assert.equal(field('status-delivery').dataset.state, 'retrying');
   assert.equal(visible(field('status-age')), true);
   assert.match(field('status-age').textContent!, /\b0s\b/);
-  assert.equal(visible(field('hardware-stat')), false);
-  assert.equal(visible(progress()), false);
-  assert.equal(visible(field('elapsed-value')), false);
-  assert.equal(document.querySelector('.fan-islands'), null);
+  assert.equal(visible(field('hardware-stat')), true);
+  assert.equal(visible(progress()), true);
+  assert.equal(visible(field('elapsed-value')), true);
+  assert.ok(document.querySelector('.fan-islands'));
+  assert.equal(field('printer').dataset.indicator, 'pulse');
   assert.equal(light().disabled, true);
   advance(2000);
   publish({ generation: 1, image: 'continuing camera', fps: 5 });
@@ -271,29 +272,86 @@ test('status interruption shows only its interruption age while camera frames re
   assert.equal(field('camera').dataset.state, 'live');
   assert.equal(field('status-delivery').dataset.state, 'retrying');
   assert.match(field('status-age').textContent!, /\b2s\b/);
-  assert.equal(visible(field('hardware-stat')), false);
-  assert.equal(light().disabled, true);
   publish({ generation: 1, stats: { ...metrics, state: 'paused' }, light: false });
   assert.equal(field('status-delivery').dataset.state, 'fresh');
   assert.equal(visible(field('status-age')), false);
   assert.equal(visible(field('hardware-stat')), true);
   assert.equal(light().disabled, false);
   assert.equal(field('stats-state').dataset.state, 'paused');
+  assert.equal(field('printer').dataset.indicator, undefined);
 });
 
-test('camera failures and Stop do not erase or renew fresh printer status', () => {
-  start();
+test('a continuing timeout warns after ten seconds and drops the last reading after twenty', () => {
+  selectPrinter();
+  publish({ generation: 1, stats: metrics });
+  advance(3000);
+  const timeout = { generation: 1, stats: null, status_error: 'timeout' };
+  publish(timeout);
+  advance(9000);
+  publish(timeout);
+  assert.equal(field('printer').dataset.indicator, 'pulse');
+  assert.equal(visible(field('remaining-value')), true);
+  advance(1000);
+  assert.equal(field('printer').dataset.indicator, 'warning');
+  assert.equal(visible(field('remaining-value')), true);
+  assert.equal(visible(field('finish-value')), true);
+  advance(9000);
+  publish(timeout);
+  assert.equal(field('printer').dataset.indicator, 'warning');
+  advance(1000);
+  assert.equal(field('printer').dataset.state, 'unavailable');
+  assert.equal(field('printer').dataset.indicator, undefined);
+  assert.equal(visible(field('remaining-value')), false);
+  assert.equal(visible(field('hardware-stat')), false);
+  assert.equal(visible(field('stats-message')), true);
+});
+
+test('a fresh reading after the warning clears it without moving the elapsed tick', () => {
+  selectPrinter();
+  publish({ generation: 1, stats: metrics });
+  advance(3000);
+  publish({ generation: 1, stats: null, status_error: 'timeout' });
+  advance(10500);
+  assert.equal(field('printer').dataset.indicator, 'warning');
+  const elapsed = field('elapsed-value').textContent;
+  assert.equal(elapsed, '1:10:13');
+  publish({ generation: 1, stats: { ...metrics, elapsed: metrics.elapsed + 14.1 } });
+  assert.equal(field('printer').dataset.indicator, undefined);
+  assert.equal(visible(field('status-age')), false);
+  advance(499);
+  assert.equal(field('elapsed-value').textContent, elapsed);
+  advance(1);
+  assert.equal(field('elapsed-value').textContent, '1:10:14');
+});
+
+test('camera playback changes and failures leave printer estimates and their expiry intact', () => {
+  selectPrinter();
   publish({ generation: 1, stats: metrics, light: true });
-  advance(6000);
-  publish({ generation: 1, failed: true, camera: 'Camera connection interrupted' });
-  assert.equal(field('status-delivery').dataset.state, 'fresh');
-  assert.equal(visible(field('hardware-stat')), true);
-  click(button('stop'));
-  assert.equal(field('status-delivery').dataset.state, 'fresh');
+  const finish = field('finish-value').textContent;
+  for (const [action, generation] of [
+    ['play', 2],
+    ['stop', 3],
+  ] as const) {
+    advance(3000);
+    if (action === 'stop') {
+      publish({ generation: 2, failed: true, camera: 'Camera connection interrupted' });
+      assert.equal(field('status-delivery').dataset.state, 'fresh');
+    }
+    click(button(action));
+    publish({ type: 'target', target: 'Workshop printer', generation, playback_only: true });
+    assert.equal(field('status-delivery').dataset.state, 'fresh');
+    assert.equal(visible(field('hardware-stat')), true);
+    assert.equal(visible(field('remaining-value')), true);
+    assert.equal(visible(field('finish-value')), true);
+    assert.equal(field('finish-value').textContent, finish);
+  }
   advance(4000);
   assert.equal(field('status-delivery').dataset.state, 'retrying');
   assert.match(field('status-age').textContent!, /\b0s\b/);
   assert.equal(visible(field('hardware-stat')), false);
+  assert.equal(visible(field('remaining-value')), false);
+  assert.equal(visible(field('finish-value')), false);
+  assert.equal(visible(field('elapsed-value')), false);
 });
 
 test('camera frames cannot postpone status or independent light expiry', () => {
@@ -434,7 +492,6 @@ test('known status categories have distinct guidance and unknown inputs use the 
 });
 
 for (const [category, meaning] of [
-  ['timeout', /time.*out/i],
   ['access_denied', /access|denied/i],
   ['invalid_response', /response/i],
   ['unreachable', /address|connection/i],
@@ -489,7 +546,7 @@ test('status failures reset on selection and target changes and reject old gener
   assert.equal(visible(field('hardware-stat')), true);
   assert.equal(light().disabled, false);
   publish({ generation: 2, stats: null, status_error: 'timeout' });
-  assert.equal(field('stats-message').textContent, guidance);
+  assert.equal(field('printer').dataset.indicator, 'pulse');
   selectPrinter(3, 'Third printer');
   assert.equal(visible(field('stats-message')), false);
   assert.notEqual(field('stats-message').textContent, guidance);

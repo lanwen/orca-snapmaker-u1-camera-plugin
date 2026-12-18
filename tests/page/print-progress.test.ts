@@ -47,9 +47,9 @@ test('print statistics display incoming measurements while the camera is stopped
   assert.equal(lastActiveHeartbeat()?.playing, false);
 });
 
-test('elapsed time shows whole reported seconds without inventing a ticking clock', () => {
+test('a fresh print clock starts on whole printer seconds', () => {
   selectPrinter();
-  for (const [elapsed, clock] of [
+  const readings = [
     [0, '00:00'],
     [59.9, '00:59'],
     [60, '01:00'],
@@ -57,12 +57,59 @@ test('elapsed time shows whole reported seconds without inventing a ticking cloc
     [3600, '1:00:00'],
     [4207.9, '1:10:07'],
     [NaN, '—'],
-  ] as const) {
-    publish({ generation: 1, stats: { ...metrics, elapsed } });
-    assert.equal(field('elapsed-value').textContent, clock);
-    advance(1000);
+  ] as const;
+  for (const [job_id, [elapsed, clock]] of readings.entries()) {
+    publish({ generation: 1, stats: { ...metrics, job_id, elapsed } });
     assert.equal(field('elapsed-value').textContent, clock);
   }
+  assert.equal(visible(field('elapsed-value')), false);
+});
+
+test('printer updates between ticks keep the elapsed clock on its one-second cadence', () => {
+  selectPrinter();
+  const clock = () => field('elapsed-value').textContent;
+  const stats = { ...metrics, job_id: 1 };
+  publish({ generation: 1, stats: { ...stats, phase: 'preparing', elapsed: 4200.95 } });
+  advance(3000);
+  assert.equal(clock(), '1:10:03');
+  advance(80);
+  publish({ generation: 1, stats: { ...stats, state: 'paused', elapsed: 4204.03 } });
+  assert.equal(clock(), '1:10:03');
+  advance(919);
+  assert.equal(clock(), '1:10:03');
+  advance(1);
+  assert.equal(clock(), '1:10:04');
+  publish({ generation: 1, stats: { ...stats, state: 'complete', elapsed: 4203.9 } });
+  advance(2000);
+  assert.equal(clock(), '1:10:03');
+});
+
+test('elapsed time corrects sustained drift at a tick and starts fresh for a new job', () => {
+  selectPrinter();
+  const clock = () => field('elapsed-value').textContent;
+  const stats = { ...metrics, job_id: 1 };
+  publish({ generation: 1, stats: { ...stats, elapsed: 100 } });
+  advance(2250);
+  publish({ generation: 1, stats: { ...stats, elapsed: 112.25 } });
+  assert.equal(clock(), '01:42');
+  advance(1000);
+  assert.equal(clock(), '01:43');
+  publish({ generation: 1, stats: { ...stats, elapsed: 113.25 } });
+  advance(749);
+  assert.equal(clock(), '01:43');
+  advance(1);
+  assert.equal(clock(), '01:44');
+  advance(250);
+  publish({ generation: 1, stats: { ...stats, elapsed: 115.25 } });
+  advance(3000);
+  publish({ generation: 1, stats: { ...stats, elapsed: 118.25 } });
+  assert.equal(clock(), '01:47');
+  advance(750);
+  assert.equal(clock(), '01:59');
+  publish({ generation: 1, stats: { ...stats, job_id: 2, elapsed: 0.5 } });
+  assert.equal(clock(), '00:00');
+  advance(1000);
+  assert.equal(clock(), '00:01');
 });
 
 test('preparation gives a dated after-time from the current slicer plan and no false percentage', () => {

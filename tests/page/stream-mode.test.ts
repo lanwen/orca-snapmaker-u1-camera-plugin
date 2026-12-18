@@ -109,7 +109,7 @@ test('the FPS panel switches streams and keeps printer status', async () => {
     type: 'target',
     generation: 3,
     target: 'Workshop printer',
-    stream_switch: true,
+    playback_only: true,
     mode: 'snapshots',
   });
   assert.equal(peer.close.mock.calls.length, 1);
@@ -156,7 +156,7 @@ test('a busy video stream stays visible and can be retried from JPEG playback', 
     type: 'target',
     generation: 3,
     target: 'Workshop printer',
-    stream_switch: true,
+    playback_only: true,
     mode: 'webrtc',
   });
   assert.equal(document.getElementById(helpId), null);

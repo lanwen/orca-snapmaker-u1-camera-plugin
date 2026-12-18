@@ -1,13 +1,18 @@
 import { DeviceScreenSession } from './device-screen-session.svelte';
+import { ElapsedClock } from './elapsed-clock.svelte';
 import { SnapshotPlayback } from './playback/snapshots.svelte';
 import { StreamMode } from './playback/mode';
 import { PlaybackState } from './playback/strategy';
 import type { PlaybackStrategy, PlaybackUpdate } from './playback/strategy';
 import { WebRTCPlayback } from './playback/webrtc.svelte';
 import { StatusDelivery, StreamState } from './types';
-import type { HostMessage, OrcaBridge, PrintStats } from './types';
+import type { HostMessage, OrcaBridge, PrintStats, PrintStatusIndicator } from './types';
 
 type CameraIssue = { message: string; code?: string };
+
+const statusFreshnessMs = 10_000;
+const timeoutPulseMs = 10_000;
+const timeoutRetentionMs = 20_000;
 
 function statusGuidance(category: string | undefined): string {
   switch (category) {
@@ -66,15 +71,21 @@ export class Camera {
   private lightAt: number | null = null;
   stats = $state<PrintStats | null>(null);
   statsAt = $state(0);
+  readonly elapsedClock = new ElapsedClock();
   statusInterruptedAt = $state<number | null>(null);
   pauseObservedAt = $state<number | null>(null);
   private active = $state(false);
+  private hasStatus = $derived(this.stats !== null && this.stats.state !== 'unavailable');
+  statusIndicator = $derived<PrintStatusIndicator | undefined>(
+    this.hasStatus && this.statusInterruptedAt !== null
+      ? this.now - this.statusInterruptedAt < timeoutPulseMs
+        ? 'pulse'
+        : 'warning'
+      : undefined,
+  );
   statusDelivery = $derived.by<StatusDelivery | null>(() => {
     if (!this.active || this.targetUnavailable) {
       return null;
-    }
-    if (this.stats && this.stats.state !== 'unavailable') {
-      return StatusDelivery.Fresh;
     }
     if (
       this.stats?.state === 'unavailable' ||
@@ -83,7 +94,7 @@ export class Camera {
     ) {
       return StatusDelivery.Retrying;
     }
-    return StatusDelivery.Waiting;
+    return this.hasStatus ? StatusDelivery.Fresh : StatusDelivery.Waiting;
   });
   private pendingNotice: CameraIssue | null = null;
   private generation = -1;
@@ -121,13 +132,14 @@ export class Camera {
   private setStats(stats: PrintStats | null = null, unavailable = false) {
     const at = Date.now();
     const previous = this.stats;
+    const interruptedAt = this.statusInterruptedAt;
     const continuous =
       previous &&
       previous.state !== 'unavailable' &&
       at >= this.statsAt &&
-      at - this.statsAt < 10000;
+      at - this.statsAt < statusFreshnessMs;
     if (stats && stats.state !== 'unavailable') {
-      if (stats.state !== 'paused' || !continuous) {
+      if (stats.state !== 'paused' || !continuous || interruptedAt !== null) {
         this.pauseObservedAt = null;
       } else {
         switch (previous.state) {
@@ -146,15 +158,36 @@ export class Camera {
     } else {
       this.pauseObservedAt = null;
       if (unavailable) {
-        this.statusInterruptedAt ??=
-          previous && previous.state !== 'unavailable' ? Math.min(at, this.statsAt + 10000) : at;
+        this.recordStatusInterruption(at);
       } else {
         this.statusInterruptedAt = null;
       }
       this.statsAt = 0;
     }
     this.stats = stats ?? (unavailable ? { state: 'unavailable' } : null);
+    const retained =
+      previous &&
+      previous.state !== 'unavailable' &&
+      interruptedAt !== null &&
+      at - interruptedAt < timeoutRetentionMs;
+    this.elapsedClock.update(stats, Boolean(continuous || retained));
     this.now = at;
+  }
+
+  private recordStatusInterruption(at: number) {
+    return (this.statusInterruptedAt ??= this.hasStatus
+      ? Math.min(at, this.statsAt + statusFreshnessMs)
+      : at);
+  }
+
+  private statusTimedOut() {
+    const at = Date.now();
+    const interruptedAt = this.recordStatusInterruption(at);
+    this.pauseObservedAt = null;
+    this.now = at;
+    if (!this.hasStatus || at - interruptedAt >= timeoutRetentionMs) {
+      this.setStats(null, true);
+    }
   }
 
   private resetStatus() {
@@ -258,7 +291,11 @@ export class Camera {
     if (this.noticeAt !== null && this.now - this.noticeAt > 5000) {
       this.notice = this.pendingNotice;
     }
-    if (this.stats && this.stats.state !== 'unavailable' && this.now - this.statsAt >= 10000) {
+    const statusDeadline =
+      this.statusInterruptedAt === null
+        ? this.statsAt + statusFreshnessMs
+        : this.statusInterruptedAt + timeoutRetentionMs;
+    if (this.hasStatus && this.now >= statusDeadline) {
       this.setStats(null, true);
     }
     if (this.lightAt !== null && this.now - this.lightAt >= 10000) {
@@ -322,7 +359,7 @@ export class Camera {
         return;
       }
       const changed = this.generation !== data.generation || this.target !== data.target;
-      if (changed && !data.stream_switch) {
+      if (changed && (!data.playback_only || this.target !== data.target)) {
         this.resetStatus();
         this.videoAvailable = false;
       }
@@ -389,7 +426,11 @@ export class Camera {
     }
     if ('stats' in data || 'status_error' in data) {
       const failed = 'status_error' in data || !data.stats || data.stats.state === 'unavailable';
-      this.setStats(failed ? null : data.stats, true);
+      if (data.status_error === 'timeout') {
+        this.statusTimedOut();
+      } else {
+        this.setStats(failed ? null : data.stats, true);
+      }
       this.statusError = failed ? statusGuidance(data.status_error) : '';
       if (failed) {
         this.light = null;

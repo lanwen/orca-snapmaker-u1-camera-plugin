@@ -235,6 +235,35 @@ class TestPreviewDriver:
         assert after['bottom'] == before['bottom']
         assert after['separated']
 
+    def test_elapsed_clock_keeps_ticks_apart_after_browser_stall(self, client):
+        tick_interval = client.evaluate("""window.previewDriver.withSamples(async update => {
+          await update({...window.previewDriver.sample, state:'printing', elapsed:4200, job_id:100});
+          const field = document.querySelector('#elapsed-value');
+          const start = performance.now();
+          await new Promise(resolve => setTimeout(resolve, 750));
+          while (performance.now() - start < 1850) {}
+          return new Promise((resolve, reject) => {
+            let previous = field.textContent;
+            const readings = [];
+            const observer = new MutationObserver(() => {
+              if (previous === field.textContent) return;
+              previous = field.textContent;
+              readings.push(performance.now());
+              if (readings.length === 2) {
+                clearTimeout(deadline);
+                observer.disconnect();
+                resolve(readings[1] - readings[0]);
+              }
+            });
+            observer.observe(field, {subtree:true, childList:true, characterData:true});
+            const deadline = setTimeout(() => {
+              observer.disconnect();
+              reject(new Error('Elapsed clock did not tick twice after the stall'));
+            }, 3500);
+          });
+        })""")
+        assert tick_interval >= 900
+
     @pytest.mark.parametrize('fail', [False, True], ids=['success', 'assertion-failure'])
     def test_controlled_sample_survives_activity_and_restores_after_scope(self, client, fail):
         previous = client.evaluate("window.previewDriver.sample")
@@ -262,7 +291,9 @@ class TestPreviewDriver:
         # Observe delivery after checking the real UI, so heartbeat restoration cannot hide behind a stale DOM.
         client.evaluate("window.deliveries = []; window.orca.onMessage(message => window.deliveries.push(message))")
         client.evaluate("window.dispatchEvent(new Event('pageshow'))")
-        assert client.evaluate("window.deliveries.find(message => message.stats)?.stats") == previous
+        delivered = client.evaluate("window.deliveries.find(message => message.stats)?.stats")
+        assert delivered.pop("elapsed") >= previous["elapsed"]
+        assert delivered == {key: value for key, value in previous.items() if key != "elapsed"}
 
     def test_nested_scope_restores_previous_sample_and_suspended_heartbeat(self, client):
         assert client.evaluate("""(async () => {
@@ -289,7 +320,9 @@ class TestPreviewDriver:
           });
           deliveries.length = 0;
           window.dispatchEvent(new Event('pageshow'));
-          return JSON.stringify(deliveries.find(message => message.stats)?.stats) === JSON.stringify(fixture);
+          const {elapsed, ...restored} = deliveries.find(message => message.stats).stats;
+          const {elapsed: initialElapsed, ...expected} = fixture;
+          return elapsed >= initialElapsed && JSON.stringify(restored) === JSON.stringify(expected);
         })()""")
 
     @pytest.mark.parametrize('width', [1100, 390], ids=['desktop', 'narrow'])

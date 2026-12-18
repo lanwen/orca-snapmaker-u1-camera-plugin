@@ -17,30 +17,23 @@
   let {
     stats,
     receivedAt,
+    clockElapsed,
     statusError = '',
     showFanIslands = true,
   }: {
     stats: PrintStats | null;
     receivedAt: number;
+    clockElapsed?: number | null;
     statusError?: string;
     showFanIslands?: boolean;
   } = $props();
   const number = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const layer = (value: unknown) => (number(value) ? Math.floor(value).toLocaleString() : '—');
-  function elapsedClock(value: unknown) {
-    if (!number(value)) {
-      return '—';
-    }
-    const seconds = Math.floor(value);
+  const padClock = (part: number) => String(part).padStart(2, '0');
+  function elapsedMinutes(seconds: number) {
     const minutes = Math.floor(seconds / 60);
-    const pad = (part: number) => String(part).padStart(2, '0');
-    return (
-      (minutes >= 60 ? Math.floor(minutes / 60) + ':' : '') +
-      pad(minutes % 60) +
-      ':' +
-      pad(seconds % 60)
-    );
+    return (minutes >= 60 ? Math.floor(minutes / 60) + ':' : '') + padClock(minutes % 60);
   }
   function coolingTracker() {
     const windowMs = 60_000;
@@ -129,6 +122,10 @@
   const printState = $derived(preparing ? 'preparing' : (stats?.state ?? 'unavailable'));
   const printing = $derived(printState === 'printing');
   const activePrint = $derived(stats?.state === 'printing' || stats?.state === 'paused');
+  const elapsed = $derived.by(() => {
+    const value = clockElapsed === undefined ? stats?.elapsed : clockElapsed;
+    return number(value) ? Math.floor(value) : null;
+  });
   const showEstimate = $derived(
     printing && stats?.phase === 'printing' && number(stats?.remaining),
   );
@@ -296,15 +293,21 @@
     >
       <span id="progress-fill" style:width={(indeterminate ? 100 : (progress ?? 0)) + '%'}></span>
     </div>
-    <dl class="stats-times" hidden={!number(stats?.elapsed) && !showFinish}>
-      <div hidden={!number(stats?.elapsed)}>
+    <dl class="stats-times" hidden={elapsed === null && !showFinish}>
+      <div hidden={elapsed === null}>
         <dt>Elapsed</dt>
-        <dd id="elapsed-value" title="Printer-reported elapsed time, to the second">
-          {#if !standby && !missing && number(stats?.elapsed)}<RollingNumber
-              value={stats.elapsed}
-              formatted={elapsedClock(stats.elapsed)}
+        <dd id="elapsed-value" title="Time since the print started, synced with the printer">
+          {#if !standby && !missing && elapsed !== null}<RollingNumber
+              value={elapsed}
+              formatted={elapsedMinutes(elapsed)}
               easing="linear"
-            />{:else}—{/if}
+            /><span class="elapsed-seconds"
+              ><RollingNumber
+                value={elapsed}
+                formatted={':' + padClock(elapsed % 60)}
+                easing="linear"
+              /></span
+            >{:else}—{/if}
         </dd>
       </div>
       <div id="finish-stat" hidden={!showFinish}>
@@ -590,6 +593,14 @@
     color: #edf3f9;
     font-size: 12px;
     font-weight: 500;
+  }
+  #elapsed-value {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .elapsed-seconds {
+    color: #c0cbd5;
+    font-size: 70%;
   }
   #stats #finish-value {
     overflow-wrap: anywhere;
