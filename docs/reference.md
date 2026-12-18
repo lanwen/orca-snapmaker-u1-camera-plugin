@@ -51,8 +51,11 @@ Test the embedded webview when upgrading Orca or using another platform.
 
 ## Status and observed pause timers
 
-The header timer after “Status unavailable” measures the current interruption, starting at the first failed reading or the known ten-second expiry deadline.
+The header timer measures the current interruption, starting at the first failed reading or the known ten-second expiry deadline.
 Initial waiting has no interruption timer; a successful reading clears it.
+After a timeout, the page keeps the last printer measurements and pulses the status dot for ten seconds.
+The dot becomes a warning icon for the next ten seconds.
+If another reading still has not arrived, the page replaces those measurements with the status error.
 A timer after “Paused” measures time since the page observed a transition from continuous fresh printing or preparation readings into paused state.
 A first paused reading has no timer because its start is unknown; a status gap clears any observed pause timer.
 This is not the printer's exact current pause duration.
@@ -83,7 +86,7 @@ Paused jobs, speed overrides, missing inputs, and ambiguous source evidence have
 The UI rounds plan and remaining durations up to minutes and anchors finish time to the received snapshot without animating a countdown.
 Elapsed time shows whole seconds as `mm:ss` or `h:mm:ss`.
 It ticks locally every second during active jobs, including pauses.
-Two consecutive printer readings that differ by more than a second in the same direction correct the clock on its next tick.
+Two consecutive printer readings that differ from the elapsed clock by more than ten seconds in the same direction correct it on its next tick.
 Completed and stopped jobs display the final reading.
 The preparation bar uses a moving gradient without a percentage or accessibility value.
 It is orange while a reported heater is more than 2 °C below target and returns to blue when warm.

@@ -30,7 +30,7 @@ export class ElapsedClock {
     }
 
     const drift = elapsed - (anchor.elapsed + (now - anchor.at) / 1000);
-    const significantDrift = Math.abs(drift) > 1 ? drift : 0;
+    const significantDrift = Math.abs(drift) > 10 ? drift : 0;
     this.correction =
       Math.sign(significantDrift) === Math.sign(this.drift) ? Math.round(significantDrift) : 0;
     this.drift = significantDrift;

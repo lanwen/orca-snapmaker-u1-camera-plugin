@@ -35,6 +35,9 @@
       : 'Time since the printer pause was observed',
   );
   const deliveryAnnouncement = $derived.by(() => {
+    if (camera?.statusIndicator) {
+      return 'Printer status timed out. Showing the last reading while retrying.';
+    }
     if (!statusRetrying && camera?.pauseObservedAt != null) {
       return 'Printer pause observed. Timer shows time since it was observed.';
     }
@@ -87,6 +90,7 @@
         <PrintState
           id="printer"
           stats={camera?.stats ?? null}
+          indicator={camera?.statusIndicator}
           fallback={camera?.targetUnavailable
             ? 'Unavailable'
             : typeof camera?.stats?.state === 'string' && camera.stats.state

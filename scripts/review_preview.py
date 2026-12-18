@@ -821,7 +821,7 @@ def review(directory, output, states, widths, gifs=False, height=900):
                     overflow:[...document.querySelectorAll('#stats,#plan-stat,#remaining-stat,#finish-value,#camera,.light-area,#warning-label,.printer-meta')]
                       .filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth+(e.id === 'stats' ? 9 : 1)).map(e => e.id)};
                 })()""")
-                if state in {"unavailable", "printer-unavailable", "status-waiting", "status-retrying", "status-no-success", "status-expired"} and client.evaluate("Boolean(document.querySelector('#hardware-stat')?.getClientRects().length)"):
+                if state in {"unavailable", "printer-unavailable", "status-waiting", "status-timeout", "status-no-success", "status-expired"} and client.evaluate("Boolean(document.querySelector('#hardware-stat')?.getClientRects().length)"):
                     errors.append(f"{state} at {width}px: Hardware information is visible without status")
                 if state == "standby" and not client.evaluate("""(() => {
                   const tab = document.querySelector('.index-tab[data-active="true"]')?.getBoundingClientRect();

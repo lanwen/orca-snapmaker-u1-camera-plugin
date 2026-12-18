@@ -158,7 +158,9 @@ const stubImageURLs = (window) => {
       'standby-no-nozzle': 'standby',
       unavailable: 'unavailable',
       'status-waiting': 'unavailable',
-      'status-retrying': 'unavailable',
+      'status-retrying': 'printing',
+      'status-warning': 'printing',
+      'status-timeout': 'unavailable',
       'status-no-success': 'unavailable',
       'status-expired': 'unavailable',
       'status-recovered': 'printing',
@@ -215,14 +217,22 @@ const stubImageURLs = (window) => {
               ? 'fresh'
               : 'retrying',
         );
-        assert.equal(
-          age.hidden,
-          !['status-retrying', 'status-no-success', 'status-expired'].includes(state),
-        );
+        const ages = {
+          'status-retrying': 4,
+          'status-warning': 12,
+          'status-timeout': 22,
+          'status-no-success': 12,
+          'status-expired': 12,
+        };
+        assert.equal(age.hidden, !(state in ages), state);
         if (!age.hidden) {
-          assert.match(age.textContent, /12s/);
+          assert.equal(age.textContent, '…' + ages[state] + 's', state);
         }
-        assert.equal(doc.getElementById('hardware-stat').hidden, state !== 'status-recovered');
+        assert.equal(doc.getElementById('hardware-stat').hidden, rendered === 'unavailable', state);
+        assert.equal(
+          doc.getElementById('printer').dataset.indicator,
+          { 'status-retrying': 'pulse', 'status-warning': 'warning' }[state],
+        );
         assert.equal(doc.querySelector('[role="switch"]').disabled, state !== 'status-recovered');
       }
       if (state === 'status-waiting') {
