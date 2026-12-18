@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- fix: keep print estimates visible across camera transitions (#149) ([43df20c](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/43df20c300c419aefdbc957a8a502e3534c8bfa3))
+
 ## 0.11.0
 
 - fix: keep cooling arrows visible during slow cooldown (#147) ([0a1853c](https://github.com/lanwen/orca-snapmaker-u1-camera-plugin/commit/0a1853cca36be0556ef3124e55d9d04aec0baafb))
