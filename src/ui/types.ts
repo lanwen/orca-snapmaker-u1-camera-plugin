@@ -55,6 +55,7 @@ export interface PrintStats {
   aux_fan?: Fan;
   part_fan?: Fan;
   state: string;
+  job_id?: number;
   progress?: number;
   current_layer?: number;
   total_layer?: number;

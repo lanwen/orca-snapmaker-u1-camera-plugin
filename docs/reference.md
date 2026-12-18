@@ -82,7 +82,8 @@ Only raw state `printing`, model phase `printing`, and a finite speed factor wit
 Paused jobs, speed overrides, missing inputs, and ambiguous source evidence have no finish forecast.
 The UI rounds plan and remaining durations up to minutes and anchors finish time to the received snapshot without animating a countdown.
 Elapsed time shows whole seconds as `mm:ss` or `h:mm:ss`.
-It ticks locally during active jobs, including pauses, and resyncs on each printer status update.
+It ticks locally every second during active jobs, including pauses.
+Two consecutive printer readings that differ by more than a second in the same direction correct the clock on its next tick.
 Completed and stopped jobs display the final reading.
 The preparation bar uses a moving gradient without a percentage or accessibility value.
 It is orange while a reported heater is more than 2 °C below target and returns to blue when warm.

@@ -169,6 +169,7 @@ def print_metrics(status, metadata=None, *, slice_source=None):
 
 class PrintJob:
     def __init__(self):
+        self.id = 0
         self.previous_run = None
         self.observed_at = None
         self.metadata = None
@@ -195,6 +196,8 @@ class PrintJob:
                                        > NETWORK_TIMEOUT))
         self.previous_run = run
         self.observed_at = now
+        if new_run:
+            self.id += 1
         if new_run or not active:
             self.metadata, self.metadata_retry_at = None, 0
             self.slice_metadata, self.slice_mapping = {}, None
@@ -283,9 +286,10 @@ class Printer:
         self.job.observe(status, reconnected=self.first_status)
         self.first_status = False
         led = status.get("led cavity_led", {}).get("color_data")
-        return {"light": bool(led[0][3]) if led else None,
-                "stats": print_metrics(status, self.job.metadata,
-                                       slice_source=(self.job.slice_metadata, self.job.slice_mapping))}
+        metrics = print_metrics(status, self.job.metadata,
+                                slice_source=(self.job.slice_metadata, self.job.slice_mapping))
+        metrics["job_id"] = self.job.id
+        return {"light": bool(led[0][3]) if led else None, "stats": metrics}
 
     def refresh_metadata(self):
         """Fetch after publishing live status; use the cache on the next live query."""

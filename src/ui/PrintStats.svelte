@@ -17,13 +17,13 @@
   let {
     stats,
     receivedAt,
-    now,
+    clockElapsed,
     statusError = '',
     showFanIslands = true,
   }: {
     stats: PrintStats | null;
     receivedAt: number;
-    now?: number;
+    clockElapsed?: number | null;
     statusError?: string;
     showFanIslands?: boolean;
   } = $props();
@@ -122,13 +122,10 @@
   const printState = $derived(preparing ? 'preparing' : (stats?.state ?? 'unavailable'));
   const printing = $derived(printState === 'printing');
   const activePrint = $derived(stats?.state === 'printing' || stats?.state === 'paused');
-  const elapsed = $derived(
-    number(stats?.elapsed)
-      ? Math.floor(
-          stats.elapsed + (activePrint ? Math.max(0, (now ?? receivedAt) - receivedAt) / 1000 : 0),
-        )
-      : null,
-  );
+  const elapsed = $derived.by(() => {
+    const value = clockElapsed === undefined ? stats?.elapsed : clockElapsed;
+    return number(value) ? Math.floor(value) : null;
+  });
   const showEstimate = $derived(
     printing && stats?.phase === 'printing' && number(stats?.remaining),
   );

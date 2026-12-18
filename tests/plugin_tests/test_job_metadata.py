@@ -168,12 +168,16 @@ class TestWorkerMetadata:
 
         try:
             generation = activity()
-            assert read_status(generation)["remaining"] is None
+            first = read_status(generation)
+            assert first["remaining"] is None
+            job_id = first["job_id"]
             expected = metadata["estimated_time"] * (1 - status["display_status"]["progress"])
             assert read_status(generation)["remaining"] == pytest.approx(expected)
 
             generation = activity(playing=True, generation=generation)
-            assert read_status(generation)["remaining"] == pytest.approx(expected)
+            playing = read_status(generation)
+            assert playing["remaining"] == pytest.approx(expected)
+            assert playing["job_id"] == job_id
             assert targets[-1]["playback_only"] is True
 
             page.on_message({"type": "stream_mode", "generation": generation, "mode": "webrtc"})
@@ -195,7 +199,9 @@ class TestWorkerMetadata:
             status["print_stats"]["total_duration"] = 1
             set_status(status)
             generation = activity()
-            assert read_status(generation)["remaining"] is None
+            restarted = read_status(generation)
+            assert restarted["remaining"] is None
+            assert restarted["job_id"] != job_id
         finally:
             page.on_unload()
 

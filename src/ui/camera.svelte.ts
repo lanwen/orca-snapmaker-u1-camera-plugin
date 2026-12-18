@@ -1,4 +1,5 @@
 import { DeviceScreenSession } from './device-screen-session.svelte';
+import { ElapsedClock } from './elapsed-clock.svelte';
 import { SnapshotPlayback } from './playback/snapshots.svelte';
 import { StreamMode } from './playback/mode';
 import { PlaybackState } from './playback/strategy';
@@ -66,6 +67,7 @@ export class Camera {
   private lightAt: number | null = null;
   stats = $state<PrintStats | null>(null);
   statsAt = $state(0);
+  readonly elapsedClock = new ElapsedClock();
   statusInterruptedAt = $state<number | null>(null);
   pauseObservedAt = $state<number | null>(null);
   private active = $state(false);
@@ -154,6 +156,7 @@ export class Camera {
       this.statsAt = 0;
     }
     this.stats = stats ?? (unavailable ? { state: 'unavailable' } : null);
+    this.elapsedClock.update(stats, Boolean(continuous));
     this.now = at;
   }
 

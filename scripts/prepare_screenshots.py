@@ -200,6 +200,7 @@ function stateFromHash() {
 let screenshotState = rememberPreviewState ? stateFromHash() : defaultScreenshotState;
 let screenshotHandler, screenshotLight = true;
 let screenshotAppliedState, screenshotGeneration = 0;
+let screenshotJobStarted = performance.now();
 let screenshotSample, screenshotSuspended = false;
 let screenshotPlaying = false, screenshotMode;
 const cameraModes = {'camera-webrtc': 'webrtc', 'camera-snapshots': 'snapshots', 'camera-busy': 'snapshots'};
@@ -290,6 +291,7 @@ function publishScreenshot() {
     screenVisible = false;
     screenView = 0;
     screenshotAppliedState = screenshotState;
+    screenshotJobStarted = performance.now();
     screenshotGeneration++;
   }
   if (cameraMode && screenshotPlaying && !screenshotMode) {
@@ -346,9 +348,14 @@ function publishScreenshot() {
     }
     screenshotOffset = 15000;
   }
+  const sample = screenshotSample ?? screenshotFixtures[screenshotState];
+  const stats = !screenshotSample && typeof sample?.elapsed === 'number' &&
+    (sample.state === 'printing' || sample.state === 'paused')
+    ? {...sample, elapsed:sample.elapsed + (performance.now() - screenshotJobStarted) / 1000}
+    : sample;
   screenshotHandler({generation,
     ...(!statusPreview || screenshotState === 'status-recovered' ? {light:offline ? null : screenshotLight} : {}), light_error:screenshotState === 'light-error' ? 'Could not change light — try again' : '',
-    ...(!statusPreview || screenshotState === 'status-recovered' ? {stats:screenshotSample ?? screenshotFixtures[screenshotState]} : {}),
+    ...(!statusPreview || screenshotState === 'status-recovered' ? {stats} : {}),
     ...(['unavailable', 'status-retrying', 'status-no-success'].includes(screenshotState) ? {stats:null, status_error:'timeout', light:null} : {}),
     image:!needsImage || offline || screenshotMode === 'webrtc' || screenshotState === 'connecting' || (interrupted && !changed) ? undefined : screenshotImage, fps:4.4, frozen:false});
   if (changed && screenshotState === 'status-expired') queueMicrotask(() => window.dispatchEvent(new Event('pageshow')));

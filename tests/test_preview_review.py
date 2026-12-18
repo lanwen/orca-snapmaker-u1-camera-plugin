@@ -262,7 +262,9 @@ class TestPreviewDriver:
         # Observe delivery after checking the real UI, so heartbeat restoration cannot hide behind a stale DOM.
         client.evaluate("window.deliveries = []; window.orca.onMessage(message => window.deliveries.push(message))")
         client.evaluate("window.dispatchEvent(new Event('pageshow'))")
-        assert client.evaluate("window.deliveries.find(message => message.stats)?.stats") == previous
+        delivered = client.evaluate("window.deliveries.find(message => message.stats)?.stats")
+        assert delivered.pop("elapsed") >= previous["elapsed"]
+        assert delivered == {key: value for key, value in previous.items() if key != "elapsed"}
 
     def test_nested_scope_restores_previous_sample_and_suspended_heartbeat(self, client):
         assert client.evaluate("""(async () => {
@@ -289,7 +291,9 @@ class TestPreviewDriver:
           });
           deliveries.length = 0;
           window.dispatchEvent(new Event('pageshow'));
-          return JSON.stringify(deliveries.find(message => message.stats)?.stats) === JSON.stringify(fixture);
+          const {elapsed, ...restored} = deliveries.find(message => message.stats).stats;
+          const {elapsed: initialElapsed, ...expected} = fixture;
+          return elapsed >= initialElapsed && JSON.stringify(restored) === JSON.stringify(expected);
         })()""")
 
     @pytest.mark.parametrize('width', [1100, 390], ids=['desktop', 'narrow'])

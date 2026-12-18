@@ -49,9 +49,9 @@ test('print statistics display incoming measurements while the camera is stopped
   assert.equal(lastActiveHeartbeat()?.playing, false);
 });
 
-test('elapsed time ticks between readings and resyncs to whole printer seconds', () => {
+test('a fresh print clock starts on whole printer seconds', () => {
   selectPrinter();
-  for (const [elapsed, clock] of [
+  const readings = [
     [0, '00:00'],
     [59.9, '00:59'],
     [60, '01:00'],
@@ -59,21 +59,52 @@ test('elapsed time ticks between readings and resyncs to whole printer seconds',
     [3600, '1:00:00'],
     [4207.9, '1:10:07'],
     [NaN, '—'],
-  ] as const) {
-    publish({ generation: 1, stats: { ...metrics, elapsed } });
+  ] as const;
+  for (const [job_id, [elapsed, clock]] of readings.entries()) {
+    publish({ generation: 1, stats: { ...metrics, job_id, elapsed } });
     assert.equal(field('elapsed-value').textContent, clock);
   }
   assert.equal(visible(field('elapsed-value')), false);
-  publish({ generation: 1, stats: { ...metrics, phase: 'preparing', elapsed: 59.9 } });
+});
+
+test('printer updates between ticks keep the elapsed clock on its one-second cadence', () => {
+  selectPrinter();
+  const clock = () => field('elapsed-value').textContent;
+  const stats = { ...metrics, job_id: 1 };
+  publish({ generation: 1, stats: { ...stats, phase: 'preparing', elapsed: 4200.95 } });
+  advance(3000);
+  assert.equal(clock(), '1:10:03');
+  advance(80);
+  publish({ generation: 1, stats: { ...stats, state: 'paused', elapsed: 4204.03 } });
+  assert.equal(clock(), '1:10:03');
+  advance(919);
+  assert.equal(clock(), '1:10:03');
+  advance(1);
+  assert.equal(clock(), '1:10:04');
+  publish({ generation: 1, stats: { ...stats, state: 'complete', elapsed: 4203.9 } });
   advance(2000);
-  assert.equal(field('elapsed-value').textContent, '01:01');
-  publish({ generation: 1, stats: { ...metrics, state: 'paused', elapsed: 60 } });
-  assert.equal(field('elapsed-value').textContent, '01:00');
-  advance(2000);
-  assert.equal(field('elapsed-value').textContent, '01:02');
-  publish({ generation: 1, stats: { ...metrics, state: 'complete', elapsed: 63.9 } });
-  advance(2000);
-  assert.equal(field('elapsed-value').textContent, '01:03');
+  assert.equal(clock(), '1:10:03');
+});
+
+test('elapsed time corrects sustained drift at a tick and starts fresh for a new job', () => {
+  selectPrinter();
+  const clock = () => field('elapsed-value').textContent;
+  const stats = { ...metrics, job_id: 1 };
+  publish({ generation: 1, stats: { ...stats, elapsed: 100 } });
+  advance(2250);
+  publish({ generation: 1, stats: { ...stats, elapsed: 104.25 } });
+  assert.equal(clock(), '01:42');
+  advance(1000);
+  assert.equal(clock(), '01:43');
+  publish({ generation: 1, stats: { ...stats, elapsed: 105.25 } });
+  advance(749);
+  assert.equal(clock(), '01:43');
+  advance(1);
+  assert.equal(clock(), '01:46');
+  publish({ generation: 1, stats: { ...stats, job_id: 2, elapsed: 0.5 } });
+  assert.equal(clock(), '00:00');
+  advance(1000);
+  assert.equal(clock(), '00:01');
 });
 
 test('camera start and stop keep print estimates until status expires', () => {

@@ -165,7 +165,7 @@
       <PrintStats
         stats={camera?.stats ?? null}
         receivedAt={camera?.statsAt ?? 0}
-        now={camera?.now}
+        clockElapsed={camera?.elapsedClock.seconds}
         statusError={camera?.statusError ?? ''}
         showFanIslands={!compact}
       />
