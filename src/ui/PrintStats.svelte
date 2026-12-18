@@ -602,6 +602,7 @@
     align-items: baseline;
   }
   .elapsed-seconds {
+    color: #c0cbd5;
     font-size: 70%;
   }
   #stats #finish-value {
