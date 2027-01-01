@@ -19,7 +19,7 @@
     "eslint-plugin-security": "^4.2.1",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.2",
-    "oxfmt": "^0.75.0",
+    "oxfmt": "^0.84.0",
     "oxlint": "^1.95.0",
     "svelte": "^5.59.1",
     "svelte-check": "^4.7.8",
