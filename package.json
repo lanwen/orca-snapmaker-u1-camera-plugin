@@ -14,7 +14,7 @@
     "check:commit": "pnpm format:check && pnpm lint"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/node": "^26.6.6",
     "eslint-plugin-security": "^4.2.1",
     "jsdom": "^31.0.1",
